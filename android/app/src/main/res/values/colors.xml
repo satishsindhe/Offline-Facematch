@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Digilocker brand colours -->
+    <color name="digilocker_green_dark">#0D3B1F</color>
+    <color name="digilocker_green">#1A472A</color>
+    <color name="digilocker_green_light">#2D5A3D</color>
+    <color name="digilocker_gold">#F39C12</color>
+    <color name="digilocker_gold_dark">#D68910</color>
+
+    <!-- Surface / background -->
+    <color name="bg_body">#EEF2EE</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_preview">#1C1C1C</color>
+
+    <!-- Status colours -->
+    <color name="match_green">#28A745</color>
+    <color name="no_match_red">#DC3545</color>
+    <color name="error_bg">#F8D7DA</color>
+    <color name="error_text">#721C24</color>
+
+    <!-- Text -->
+    <color name="text_primary">#212121</color>
+    <color name="text_secondary">#666666</color>
+    <color name="text_hint">#AAAAAA</color>
+
+    <!-- System bars -->
+    <color name="status_bar_color">#0D3B1F</color>
+</resources>

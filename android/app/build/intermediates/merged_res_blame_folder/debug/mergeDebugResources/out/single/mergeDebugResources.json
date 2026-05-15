@@ -1,0 +1,42 @@
+[
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\drawable_bg_badge.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\drawable\\bg_badge.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\mipmap-anydpi-v26_ic_launcher_round.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\mipmap-anydpi-v26\\ic_launcher_round.xml"
+    },
+    {
+        "merged": "com.digilocker.facematch.app-debug-43:/layout_activity_main.xml.flat",
+        "source": "com.digilocker.facematch.app-main-45:/layout/activity_main.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\drawable_ic_launcher_foreground.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\drawable\\ic_launcher_foreground.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\mipmap-anydpi-v26_ic_launcher.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\mipmap-anydpi-v26\\ic_launcher.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\drawable_bg_error.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\drawable\\bg_error.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\drawable_bg_result_item.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\drawable\\bg_result_item.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\drawable_ic_launcher_background.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\drawable\\ic_launcher_background.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\drawable_ic_face_guide.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\drawable\\ic_face_guide.xml"
+    },
+    {
+        "merged": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-debug-43:\\layout_activity_main.xml.flat",
+        "source": "C:\\Users\\Satish Sindhe\\.gradle\\daemon\\9.0.0\\com.digilocker.facematch.app-main-45:\\layout\\activity_main.xml"
+    }
+]

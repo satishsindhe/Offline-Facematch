@@ -1,0 +1,35 @@
+<resources>
+    <style name="Theme.DigilockerFaceMatch" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
+        <item name="colorPrimary">@color/digilocker_green</item>
+        <item name="colorPrimaryDark">@color/digilocker_green_dark</item>
+        <item name="colorAccent">@color/digilocker_gold</item>
+        <item name="android:statusBarColor">@color/status_bar_color</item>
+        <item name="android:windowBackground">@color/bg_body</item>
+    </style>
+
+    <!-- Button style — green background + gold border -->
+    <style name="Widget.Digilocker.Button" parent="Widget.MaterialComponents.Button">
+        <item name="backgroundTint">@color/digilocker_green</item>
+        <item name="strokeColor">@color/digilocker_gold</item>
+        <item name="strokeWidth">2dp</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:textStyle">bold</item>
+        <item name="cornerRadius">8dp</item>
+    </style>
+
+    <!-- Outlined secondary button -->
+    <style name="Widget.Digilocker.Button.Outlined" parent="Widget.MaterialComponents.Button.OutlinedButton">
+        <item name="strokeColor">@color/digilocker_green</item>
+        <item name="android:textColor">@color/digilocker_green</item>
+        <item name="cornerRadius">8dp</item>
+    </style>
+
+    <!-- Verify button — gold/amber -->
+    <style name="Widget.Digilocker.Button.Verify" parent="Widget.MaterialComponents.Button">
+        <item name="backgroundTint">@color/digilocker_gold</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:textStyle">bold</item>
+        <item name="cornerRadius">8dp</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+</resources>

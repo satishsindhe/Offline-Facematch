@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Digilocker Face Match Detection</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a472a 0%, #2d5a3d 50%, #0d3b1f 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,.3);
+            overflow: hidden;
+        }
+
+        /* ---- Header -------------------------------------------------------- */
+        .header {
+            background: linear-gradient(135deg, #1a472a 0%, #2d5a3d 100%);
+            color: white;
+            padding: 40px 30px;
+            text-align: center;
+            border-bottom: 5px solid #f39c12;
+        }
+        .header .ministry { font-size:.85em; color:#f39c12; font-weight:700; letter-spacing:.1em; text-transform:uppercase; margin-bottom:6px; }
+        .header h1 { font-size:2.4em; font-weight:700; margin-bottom:4px; }
+        .header .tagline { font-size:1em; opacity:.85; margin-bottom:14px; }
+        .info-badge {
+            display:inline-block; background:#f39c12; color:#1a472a;
+            padding:6px 16px; border-radius:20px; font-size:.85em;
+            margin:4px; font-weight:700;
+        }
+
+        /* ---- Layout -------------------------------------------------------- */
+        .content { padding: 32px; }
+        .image-section { display:grid; grid-template-columns:1fr 1fr; gap:28px; margin-bottom:28px; align-items:stretch; }
+        .image-box {
+            background:#f8f9fa; border-radius:14px; padding:22px;
+            border:2px solid #e0e0e0;
+            display:flex; flex-direction:column;
+        }
+        .image-box h3 { color:#1a472a; margin-bottom:14px; font-size:1.15em; }
+
+        /* ---- Zoom-pan preview container ------------------------------------ */
+        .preview-container {
+            position:relative; width:100%; height:300px;
+            background:#1e2a1e; border-radius:10px; margin-bottom:12px;
+            overflow:hidden; cursor:grab; touch-action:none;
+            display:flex; align-items:center; justify-content:center;
+            flex-shrink:0;
+        }
+        .preview-container:active { cursor:grabbing; }
+        .preview-container.empty { cursor:default; }
+
+        .zoom-inner {
+            position:absolute; top:0; left:0; width:100%; height:100%;
+            display:flex; align-items:center; justify-content:center;
+            transform-origin: center center;
+            will-change: transform;
+            pointer-events:none;
+        }
+        .zoom-inner img {
+            max-width:100%; max-height:100%;
+            object-fit:contain; display:block; user-select:none;
+            pointer-events:none;
+        }
+
+        #cameraVideo, #faceOverlayCanvas {
+            position:absolute; top:0; left:0; width:100%; height:100%;
+        }
+        #cameraVideo { object-fit:cover; display:none; }
+        #faceOverlayCanvas { pointer-events:none; display:none; }
+
+        .preview-placeholder {
+            position:absolute; inset:0;
+            display:flex; flex-direction:column; align-items:center; justify-content:center;
+            color:rgba(255,255,255,.35); font-size:3em; gap:10px; pointer-events:none;
+        }
+        .preview-placeholder span.hint {
+            font-size:.35em; letter-spacing:.03em; text-align:center; padding:0 12px;
+        }
+
+        .zoom-hint {
+            font-size:.78em; color:#1a472a; text-align:center;
+            margin-bottom:8px; min-height:1.2em; font-style:italic;
+        }
+
+        /* ---- Face guide hint ----------------------------------------------- */
+        #faceGuideHint {
+            font-size:.85em; font-weight:600; text-align:center;
+            margin-bottom:8px; min-height:1.2em; transition:color .3s;
+        }
+
+        /* ---- Buttons ------------------------------------------------------- */
+        .btn {
+            background:linear-gradient(135deg, #1a472a 0%, #2d5a3d 100%);
+            color:white; border:2px solid #f39c12;
+            padding:10px 22px; border-radius:8px;
+            font-size:.95em; font-weight:600; cursor:pointer;
+            transition:all .25s ease; margin:0;
+        }
+        .btn:hover:not(:disabled) {
+            transform:translateY(-2px);
+            box-shadow:0 5px 15px rgba(26,71,42,.5);
+            background:linear-gradient(135deg,#2d5a3d 0%,#3d7a52 100%);
+        }
+        .btn:disabled { opacity:.45; cursor:not-allowed; transform:none; }
+        .btn-outline {
+            background:transparent; color:#1a472a; border:2px solid #1a472a;
+        }
+        .btn-outline:hover:not(:disabled) { background:#e8f5e9; }
+        .btn-danger  { background:#dc3545; border-color:#dc3545; }
+        .btn-danger:hover:not(:disabled)  { background:#c82333; }
+        .btn-success { background:#28a745; border-color:#28a745; }
+        .btn-success:hover:not(:disabled) { background:#218838; }
+        .btn-upload  { background:#6c757d; border-color:#6c757d; }
+        .btn-upload:hover:not(:disabled)  { background:#5a6268; }
+
+        .file-input-wrapper { position:relative; display:inline-flex; overflow:hidden; }
+        .file-input-wrapper input[type=file] {
+            position:absolute; inset:0; opacity:0; cursor:pointer;
+        }
+        .btn-row {
+            margin-top:auto;
+            padding-top:12px;
+            border-top:1px solid #e0e0e0;
+            display:flex; align-items:center; justify-content:center;
+            flex-wrap:wrap; gap:10px;
+        }
+
+        /* ---- Verify button ------------------------------------------------- */
+        .compare-section { text-align:center; margin:28px 0; }
+        .compare-btn {
+            background:linear-gradient(135deg,#f39c12 0%,#e67e22 100%);
+            border:2px solid #d68910; font-size:1.2em; padding:14px 50px; color:white;
+        }
+        .compare-btn:hover:not(:disabled) {
+            background:linear-gradient(135deg,#e67e22 0%,#d35400 100%);
+            box-shadow:0 5px 20px rgba(243,156,18,.4);
+        }
+
+        /* ---- Loading / Error ----------------------------------------------- */
+        .loading { display:none; text-align:center; padding:20px; }
+        .loading.show { display:block; }
+        .spinner {
+            border:4px solid #f3f3f3; border-top:4px solid #1a472a;
+            border-radius:50%; width:40px; height:40px;
+            animation:spin 1s linear infinite; margin:0 auto 12px;
+        }
+        @keyframes spin { to { transform:rotate(360deg); } }
+
+        .error-message {
+            background:#f8d7da; color:#721c24; padding:14px;
+            border-radius:8px; margin:16px 0; display:none;
+        }
+        .error-message.show { display:block; }
+
+        /* ---- Results ------------------------------------------------------- */
+        .result-section { display:none; margin-top:28px; }
+        .result-section.show { display:block; animation:slideIn .4s ease; }
+        @keyframes slideIn { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:none; } }
+
+        .result-card {
+            background:#f8f9fa; border-radius:14px; padding:28px;
+            box-shadow:0 4px 12px rgba(0,0,0,.08);
+        }
+        .result-headline {
+            font-size:2em; font-weight:700; text-align:center; margin-bottom:16px;
+        }
+        .result-headline.match    { color:#28a745; }
+        .result-headline.possible { color:#e67e22; }
+        .result-headline.no-match { color:#dc3545; }
+
+        .similarity-bar {
+            width:100%; height:32px; background:#e0e0e0;
+            border-radius:16px; overflow:hidden; margin:18px 0 6px;
+        }
+        .similarity-fill {
+            height:100%; border-radius:16px;
+            transition:width 1s ease, background .5s ease;
+            display:flex; align-items:center; justify-content:center;
+            color:white; font-weight:700; font-size:.95em;
+        }
+        .bar-legend {
+            display:flex; justify-content:space-between;
+            font-size:.75em; color:#888; margin-bottom:18px; padding:0 4px;
+        }
+
+        .result-details {
+            display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+            gap:16px; margin-top:18px;
+        }
+        .result-item {
+            text-align:center; padding:16px; background:white;
+            border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,.07);
+        }
+        .result-item .label { font-size:.8em; color:#777; margin-bottom:6px; }
+        .result-item .value { font-size:1.6em; font-weight:700; }
+
+        /* ---- Score tile ---------------------------------------------------- */
+        .score-tile {
+            background:white; border-radius:12px;
+            padding:22px; text-align:center;
+            box-shadow:0 2px 8px rgba(0,0,0,.07); margin-bottom:16px;
+        }
+        .score-tile .label { font-size:.85em; color:#777; margin-bottom:6px; }
+        .score-tile .big   { font-size:3.2em; font-weight:700; line-height:1; }
+        .score-tile .sub   { font-size:.78em; color:#999; margin-top:6px; }
+
+        @media(max-width:768px) {
+            .image-section { grid-template-columns:1fr; }
+            .header h1 { font-size:1.7em; }
+            .result-details { grid-template-columns:1fr; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+
+    <!-- ====================== HEADER ====================== -->
+    <div class="header">
+        <div class="ministry">Ministry of Electronics &amp; Information Technology</div>
+        <h1>&#x1F3DB; Digilocker Face Match</h1>
+        <div class="tagline">Secure face verification for digital document authentication</div>
+        <div>
+            <span class="info-badge">&#x2705; On-Device AI</span>
+            <span class="info-badge">&#x1F512; Fully Offline</span>
+            <span class="info-badge">&#x1F3DB; Govt. Grade Security</span>
+        </div>
+    </div>
+
+    <div class="content">
+        <div class="image-section">
+
+            <!-- ---- Reference Document ------------------------------------ -->
+            <div class="image-box">
+                <h3>&#x1F4CB; Reference Document (ID)</h3>
+                <div class="preview-container empty" id="refPreviewBox">
+                    <div class="zoom-inner" id="refZoomInner">
+                        <img id="refImg" src="" alt="Reference" style="display:none;">
+                    </div>
+                    <div class="preview-placeholder" id="refPlaceholder">
+                        <span>&#x1F5BC;</span>
+                        <span class="hint">Tap to upload an ID / Aadhaar photo</span>
+                    </div>
+                </div>
+                <div class="zoom-hint" id="refZoomHint" style="display:none;">
+                    Pinch to zoom &middot; Drag to pan &mdash; position the face, then tap Verify
+                </div>
+                <div class="btn-row">
+                    <div class="file-input-wrapper">
+                        <button class="btn">&#x1F4C2;&nbsp; Choose Document Image</button>
+                        <input type="file" id="refFileInput" accept="image/jpeg,image/jpg,image/png">
+                    </div>
+                    <button class="btn btn-outline" id="refClearBtn">&#x2715;&nbsp; Clear</button>
+                </div>
+            </div>
+
+            <!-- ---- Selfie / Live Capture --------------------------------- -->
+            <div class="image-box">
+                <h3>&#x1F4F8; Live Capture / Upload Selfie</h3>
+                <div class="preview-container empty" id="selfiePreviewBox">
+                    <video id="cameraVideo" autoplay playsinline></video>
+                    <canvas id="faceOverlayCanvas"></canvas>
+                    <canvas id="cameraCanvas" style="display:none;"></canvas>
+                    <div class="zoom-inner" id="selfieZoomInner">
+                        <img id="selfieImg" src="" alt="Selfie" style="display:none;">
+                    </div>
+                    <div class="preview-placeholder" id="selfiePlaceholder">
+                        <span>&#x1F4F7;</span>
+                        <span class="hint">Start camera or upload a selfie photo</span>
+                    </div>
+                </div>
+                <div id="faceGuideHint" style="color:#666;">Start camera to begin</div>
+                <div class="zoom-hint" id="selfieZoomHint" style="display:none;">
+                    Pinch to zoom &middot; Drag to pan &mdash; position the face, then tap Verify
+                </div>
+                <div class="btn-row">
+                    <button class="btn btn-success" id="startCameraBtn">&#x1F3A5;&nbsp; Start Camera</button>
+                    <button class="btn btn-danger"  id="stopCameraBtn"  style="display:none;">&#x23F9;&nbsp; Stop Camera</button>
+                    <button class="btn"             id="captureBtn"     style="display:none;">&#x1F4F8;&nbsp; Capture Photo</button>
+                    <div class="file-input-wrapper" id="uploadSelfieWrapper">
+                        <button class="btn btn-upload">&#x1F4E4;&nbsp; Upload Photo</button>
+                        <input type="file" id="selfieFileInput" accept="image/jpeg,image/jpg,image/png">
+                    </div>
+                    <button class="btn btn-outline" id="selfieRetakeBtn" style="display:none;">&#x21BA;&nbsp; Retake</button>
+                </div>
+            </div>
+
+        </div><!-- /image-section -->
+
+        <!-- ---- Verify Button --------------------------------------------- -->
+        <div class="compare-section">
+            <button class="btn compare-btn" id="verifyBtn" disabled>
+                &#x1F510; Verify Identity
+            </button>
+        </div>
+
+        <!-- ---- Loading ---------------------------------------------------- -->
+        <div class="loading" id="loadingSpinner">
+            <div class="spinner"></div>
+            <p>Verifying identity&hellip; please wait</p>
+        </div>
+
+        <!-- ---- Error ------------------------------------------------------ -->
+        <div class="error-message" id="errorMsg"></div>
+
+        <!-- ---- Results ---------------------------------------------------- -->
+        <div class="result-section" id="resultSection">
+            <div class="result-card">
+                <div class="result-headline" id="resultHeadline"></div>
+
+                <!-- Large similarity score tile -->
+                <div class="score-tile">
+                    <div class="label">&#x1F4CA; Face Similarity Score</div>
+                    <div class="big" id="scoreBig">--</div>
+                    <div class="sub">Cosine similarity &middot; Match &ge; 80% &middot; Possible &ge; 65%</div>
+                </div>
+
+                <!-- Progress bar -->
+                <div class="similarity-bar">
+                    <div class="similarity-fill" id="simFill" style="width:0%;">
+                        <span id="simFillText">0%</span>
+                    </div>
+                </div>
+                <div class="bar-legend">
+                    <span>0%</span>
+                    <span style="color:#e67e22;">65% Possible</span>
+                    <span style="color:#28a745;">80% Match</span>
+                    <span>100%</span>
+                </div>
+
+                <!-- Detail grid -->
+                <div class="result-details">
+                    <div class="result-item">
+                        <div class="label">Match Status</div>
+                        <div class="value" id="resMatchStatus">--</div>
+                    </div>
+                    <div class="result-item">
+                        <div class="label">Similarity Score</div>
+                        <div class="value" id="resSimilarity">--</div>
+                    </div>
+                    <div class="result-item">
+                        <div class="label">Processing Time</div>
+                        <div class="value" id="resLatency">--</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div><!-- /content -->
+</div><!-- /container -->
+
+<script>
+// =========================================================================
+// State
+// =========================================================================
+var refFile      = null;
+var selfieFile   = null;
+var cameraStream = null;
+var overlayRAF   = null;
+var faceDetector = null;
+
+// =========================================================================
+// DOM references
+// =========================================================================
+var refFileInput        = document.getElementById('refFileInput');
+var refPreviewBox       = document.getElementById('refPreviewBox');
+var refZoomInner        = document.getElementById('refZoomInner');
+var refImg              = document.getElementById('refImg');
+var refPlaceholder      = document.getElementById('refPlaceholder');
+var refZoomHint         = document.getElementById('refZoomHint');
+var refClearBtn         = document.getElementById('refClearBtn');
+
+var selfieFileInput     = document.getElementById('selfieFileInput');
+var selfiePreviewBox    = document.getElementById('selfiePreviewBox');
+var selfieZoomInner     = document.getElementById('selfieZoomInner');
+var selfieImg           = document.getElementById('selfieImg');
+var selfiePlaceholder   = document.getElementById('selfiePlaceholder');
+var selfieZoomHint      = document.getElementById('selfieZoomHint');
+var selfieRetakeBtn     = document.getElementById('selfieRetakeBtn');
+var uploadSelfieWrapper = document.getElementById('uploadSelfieWrapper');
+
+var cameraVideo         = document.getElementById('cameraVideo');
+var faceOverlayCanvas   = document.getElementById('faceOverlayCanvas');
+var cameraCanvas        = document.getElementById('cameraCanvas');
+var faceGuideHint       = document.getElementById('faceGuideHint');
+var startCameraBtn      = document.getElementById('startCameraBtn');
+var stopCameraBtn       = document.getElementById('stopCameraBtn');
+var captureBtn          = document.getElementById('captureBtn');
+
+var verifyBtn           = document.getElementById('verifyBtn');
+var loadingSpinner      = document.getElementById('loadingSpinner');
+var errorMsg            = document.getElementById('errorMsg');
+var resultSection       = document.getElementById('resultSection');
+
+// =========================================================================
+// Pan / Zoom
+// =========================================================================
+function makePanZoom(boxEl, innerEl) {
+    var scale = 1, tx = 0, ty = 0;
+    var dragging = false, lastX = 0, lastY = 0;
+    var lastPinchDist = 0;
+
+    function clamp() {
+        var rect  = boxEl.getBoundingClientRect();
+        var maxTx = (rect.width  * (scale - 1)) / 2;
+        var maxTy = (rect.height * (scale - 1)) / 2;
+        tx = Math.max(-maxTx, Math.min(maxTx, tx));
+        ty = Math.max(-maxTy, Math.min(maxTy, ty));
+    }
+    function apply() {
+        innerEl.style.transform = 'translate(' + tx + 'px, ' + ty + 'px) scale(' + scale + ')';
+    }
+    function reset() { scale = 1; tx = 0; ty = 0; apply(); }
+
+    boxEl.addEventListener('wheel', function(e) {
+        if (!refImg.src && innerEl === refZoomInner) return;
+        if (!selfieImg.src && innerEl === selfieZoomInner) return;
+        e.preventDefault();
+        var factor = e.deltaY < 0 ? 1.12 : 0.89;
+        scale = Math.max(1, Math.min(6, scale * factor));
+        clamp(); apply();
+    }, { passive: false });
+
+    boxEl.addEventListener('mousedown', function(e) {
+        if (scale <= 1) return;
+        dragging = true; lastX = e.clientX; lastY = e.clientY;
+        e.preventDefault();
+    });
+    window.addEventListener('mousemove', function(e) {
+        if (!dragging) return;
+        tx += e.clientX - lastX; ty += e.clientY - lastY;
+        lastX = e.clientX; lastY = e.clientY;
+        clamp(); apply();
+    });
+    window.addEventListener('mouseup', function() { dragging = false; });
+
+    boxEl.addEventListener('touchstart', function(e) {
+        if (e.touches.length === 2) {
+            var dx = e.touches[0].clientX - e.touches[1].clientX;
+            var dy = e.touches[0].clientY - e.touches[1].clientY;
+            lastPinchDist = Math.hypot(dx, dy);
+        } else if (e.touches.length === 1) {
+            dragging = true;
+            lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+        }
+    }, { passive: true });
+
+    boxEl.addEventListener('touchmove', function(e) {
+        if (e.touches.length === 2) {
+            e.preventDefault();
+            var dx = e.touches[0].clientX - e.touches[1].clientX;
+            var dy = e.touches[0].clientY - e.touches[1].clientY;
+            var dist = Math.hypot(dx, dy);
+            if (lastPinchDist > 0) {
+                scale = Math.max(1, Math.min(6, scale * (dist / lastPinchDist)));
+                clamp(); apply();
+            }
+            lastPinchDist = dist;
+        } else if (e.touches.length === 1 && dragging) {
+            tx += e.touches[0].clientX - lastX;
+            ty += e.touches[0].clientY - lastY;
+            lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+            clamp(); apply();
+        }
+    }, { passive: false });
+
+    boxEl.addEventListener('touchend', function() { dragging = false; lastPinchDist = 0; });
+    return { reset: reset };
+}
+
+var refPanZoom    = makePanZoom(refPreviewBox,    refZoomInner);
+var selfiePanZoom = makePanZoom(selfiePreviewBox, selfieZoomInner);
+
+// =========================================================================
+// Reference document upload
+// =========================================================================
+refFileInput.addEventListener('change', function(e) {
+    var file = e.target.files[0];
+    if (!file) return;
+    if (!file.type.match('image/(jpeg|jpg|png)')) {
+        showError('Please upload a JPEG or PNG image.'); refFileInput.value = ''; return;
+    }
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+        refImg.src = ev.target.result;
+        refImg.style.display = 'block';
+        refPlaceholder.style.display  = 'none';
+        refPreviewBox.classList.remove('empty');
+        refZoomHint.style.display     = 'block';
+        refPanZoom.reset();
+        refFile = file;
+        showError('');
+        checkReady();
+    };
+    reader.readAsDataURL(file);
+});
+
+refClearBtn.addEventListener('click', function() {
+    refImg.src = ''; refImg.style.display = 'none';
+    refPlaceholder.style.display  = 'block';
+    refPreviewBox.classList.add('empty');
+    refZoomHint.style.display     = 'none';
+    refPanZoom.reset();
+    refPanZoom.reset();
+    refFile = null;
+    refFileInput.value = '';
+    checkReady();
+});
+
+// =========================================================================
+// Selfie upload
+// =========================================================================
+selfieFileInput.addEventListener('change', function(e) {
+    var file = e.target.files[0];
+    if (!file) return;
+    if (!file.type.match('image/(jpeg|jpg|png)')) {
+        showError('Please upload a JPEG or PNG image.'); selfieFileInput.value = ''; return;
+    }
+    stopCameraInternal();
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+        selfieImg.src = ev.target.result;
+        selfieImg.style.display = 'block';
+        selfiePlaceholder.style.display   = 'none';
+        selfiePreviewBox.classList.remove('empty');
+        selfieZoomHint.style.display      = 'block';
+        faceGuideHint.textContent         = 'Zoom & pan to position the face, then Verify';
+        faceGuideHint.style.color         = '#1a472a';
+        startCameraBtn.style.display      = 'none';
+        uploadSelfieWrapper.style.display = 'none';
+        selfieRetakeBtn.style.display     = 'inline-block';
+        selfiePanZoom.reset();
+        selfieFile = file;
+        showError('');
+        checkReady();
+    };
+    reader.readAsDataURL(file);
+});
+
+selfieRetakeBtn.addEventListener('click', function() {
+    selfieImg.src = ''; selfieImg.style.display = 'none';
+    selfiePlaceholder.style.display   = 'block';
+    selfiePreviewBox.classList.add('empty');
+    selfieZoomHint.style.display      = 'none';
+    faceGuideHint.textContent         = 'Start camera to begin';
+    faceGuideHint.style.color         = '#666';
+    startCameraBtn.style.display      = 'inline-block';
+    uploadSelfieWrapper.style.display = 'inline-block';
+    selfieRetakeBtn.style.display     = 'none';
+    selfiePanZoom.reset();
+    selfieFile = null;
+    selfieFileInput.value = '';
+    checkReady();
+});
+
+// =========================================================================
+// Camera face overlay
+// =========================================================================
+var ovCtx = faceOverlayCanvas.getContext('2d');
+var GREEN = '#28A745', RED = '#DC3545', WHITE = '#FFFFFF';
+
+function drawCornerBrackets(ctx, x, y, w, h, arm, color) {
+    ctx.strokeStyle = color; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y+arm);   ctx.lineTo(x, y);     ctx.lineTo(x+arm, y);
+    ctx.moveTo(x+w-arm, y); ctx.lineTo(x+w, y);   ctx.lineTo(x+w, y+arm);
+    ctx.moveTo(x, y+h-arm); ctx.lineTo(x, y+h);   ctx.lineTo(x+arm, y+h);
+    ctx.moveTo(x+w-arm, y+h); ctx.lineTo(x+w, y+h); ctx.lineTo(x+w, y+h-arm);
+    ctx.stroke();
+}
+
+function drawOverlay(faces) {
+    var vw = faceOverlayCanvas.width, vh = faceOverlayCanvas.height;
+    ovCtx.clearRect(0, 0, vw, vh);
+    var gs = vw * 0.72, gcx = vw/2, gcy = vh*0.45;
+    var gx = gcx - gs/2, gy = gcy - gs/2, arm = gs*0.12;
+    var hasFace = faces && faces.length > 0, isGood = false;
+    if (hasFace) {
+        var fb = faces[0].boundingBox;
+        var ox = Math.max(0, Math.min(fb.x+fb.width,  gx+gs) - Math.max(fb.x, gx));
+        var oy = Math.max(0, Math.min(fb.y+fb.height, gy+gs) - Math.max(fb.y, gy));
+        var fa = fb.width * fb.height;
+        isGood = fa > 0 && (ox*oy/fa) >= 0.80 && fb.width >= gs*0.35 && fb.width <= gs*1.05;
+    }
+    var color = (hasFace && isGood) ? GREEN : RED;
+    ovCtx.save();
+    ovCtx.strokeStyle = 'rgba(255,255,255,.35)'; ovCtx.lineWidth = 1.5;
+    ovCtx.setLineDash([12,6]); ovCtx.strokeRect(gx, gy, gs, gs); ovCtx.restore();
+    drawCornerBrackets(ovCtx, gx, gy, gs, gs, arm, color);
+    if (hasFace) {
+        faces.forEach(function(face) {
+            var fb2 = face.boundingBox;
+            var x = fb2.x, y = fb2.y, w = fb2.width, h = fb2.height;
+            ovCtx.strokeStyle = color; ovCtx.lineWidth = 2;
+            ovCtx.strokeRect(x, y, w, h);
+            drawCornerBrackets(ovCtx, x, y, w, h, Math.min(w,h)*0.18, color);
+            var lm = [
+                {lx:x+w*.30, ly:y+h*.38}, {lx:x+w*.70, ly:y+h*.38},
+                {lx:x+w*.50, ly:y+h*.56}, {lx:x+w*.35, ly:y+h*.74}, {lx:x+w*.65, ly:y+h*.74}
+            ];
+            ovCtx.save(); ovCtx.strokeStyle='rgba(255,255,255,.45)'; ovCtx.lineWidth=1; ovCtx.setLineDash([]);
+            [[0,1],[0,2],[1,2],[2,3],[2,4],[3,4],[0,3],[1,4]].forEach(function(pair) {
+                var a = pair[0], b = pair[1];
+                ovCtx.beginPath(); ovCtx.moveTo(lm[a].lx,lm[a].ly); ovCtx.lineTo(lm[b].lx,lm[b].ly); ovCtx.stroke();
+            }); ovCtx.restore();
+            lm.forEach(function(pt) {
+                ovCtx.beginPath(); ovCtx.arc(pt.lx,pt.ly,4,0,Math.PI*2); ovCtx.fillStyle=color; ovCtx.fill();
+                ovCtx.beginPath(); ovCtx.arc(pt.lx,pt.ly,5.5,0,Math.PI*2); ovCtx.strokeStyle=WHITE; ovCtx.lineWidth=1.5; ovCtx.stroke();
+            });
+        });
+    }
+    faceGuideHint.textContent = !hasFace ? 'No face detected' : isGood ? 'Face detected - tap Capture' : 'Face forward - centre in box';
+    faceGuideHint.style.color = (hasFace && isGood) ? GREEN : RED;
+}
+
+async function startOverlayLoop() {
+    if (typeof FaceDetector !== 'undefined') faceDetector = new FaceDetector({maxDetectedFaces:1, fastMode:true});
+    async function loop() {
+        if (!cameraStream) return;
+        if (cameraVideo.readyState >= 2) {
+            var rect = cameraVideo.getBoundingClientRect();
+            if (faceOverlayCanvas.width  !== Math.round(rect.width)  ||
+                faceOverlayCanvas.height !== Math.round(rect.height)) {
+                faceOverlayCanvas.width  = Math.round(rect.width)  || cameraVideo.videoWidth;
+                faceOverlayCanvas.height = Math.round(rect.height) || cameraVideo.videoHeight;
+            }
+            try {
+                if (faceDetector) {
+                    var fcs = await faceDetector.detect(cameraVideo);
+                    var sx = faceOverlayCanvas.width  / cameraVideo.videoWidth;
+                    var sy = faceOverlayCanvas.height / cameraVideo.videoHeight;
+                    drawOverlay(fcs.map(function(f) { return {boundingBox:{
+                        x:f.boundingBox.x*sx, y:f.boundingBox.y*sy,
+                        width:f.boundingBox.width*sx, height:f.boundingBox.height*sy
+                    }}; }));
+                } else { drawOverlay(null); }
+            } catch(e) { drawOverlay(null); }
+        }
+        overlayRAF = requestAnimationFrame(loop);
+    }
+    overlayRAF = requestAnimationFrame(loop);
+}
+
+function stopOverlayLoop() {
+    if (overlayRAF) { cancelAnimationFrame(overlayRAF); overlayRAF = null; }
+    ovCtx.clearRect(0, 0, faceOverlayCanvas.width, faceOverlayCanvas.height);
+    faceOverlayCanvas.style.display = 'none';
+}
+
+function stopCameraInternal() {
+    stopOverlayLoop();
+    if (cameraStream) { cameraStream.getTracks().forEach(function(t) { t.stop(); }); cameraStream = null; }
+    cameraVideo.srcObject = null;
+    cameraVideo.style.display = 'none';
+}
+
+// =========================================================================
+// Camera controls
+// =========================================================================
+startCameraBtn.addEventListener('click', async function() {
+    try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode:'user', width:{ideal:1280}, height:{ideal:720} }
+        });
+        cameraVideo.srcObject = cameraStream;
+        await new Promise(function(resolve) {
+            cameraVideo.onloadedmetadata = function() { cameraVideo.play(); resolve(); };
+        });
+        cameraVideo.style.display        = 'block';
+        faceOverlayCanvas.style.display  = 'block';
+        selfiePlaceholder.style.display  = 'none';
+        selfiePreviewBox.classList.remove('empty');
+        startCameraBtn.style.display     = 'none';
+        uploadSelfieWrapper.style.display= 'none';
+        stopCameraBtn.style.display      = 'inline-block';
+        captureBtn.style.display         = 'inline-block';
+        startOverlayLoop();
+        showError('');
+    } catch(err) {
+        var msg = 'Failed to access camera. ';
+        if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')
+            msg += 'Please allow camera permissions in your browser.';
+        else if (err.name === 'NotFoundError')
+            msg += 'No camera device found.';
+        else if (err.name === 'NotReadableError')
+            msg += 'Camera is already in use by another application.';
+        else msg += err.message;
+        showError(msg);
+    }
+});
+
+stopCameraBtn.addEventListener('click', function() {
+    stopCameraInternal();
+    selfiePlaceholder.style.display   = 'block';
+    selfiePreviewBox.classList.add('empty');
+    faceGuideHint.textContent         = 'Start camera to begin';
+    faceGuideHint.style.color         = '#666';
+    startCameraBtn.style.display      = 'inline-block';
+    uploadSelfieWrapper.style.display = 'inline-block';
+    stopCameraBtn.style.display       = 'none';
+    captureBtn.style.display          = 'none';
+});
+
+captureBtn.addEventListener('click', function() {
+    if (!cameraVideo.videoWidth) { showError('Camera not ready. Please wait.'); return; }
+    var ctx = cameraCanvas.getContext('2d');
+    cameraCanvas.width  = cameraVideo.videoWidth;
+    cameraCanvas.height = cameraVideo.videoHeight;
+    ctx.translate(cameraCanvas.width, 0); ctx.scale(-1, 1);
+    ctx.drawImage(cameraVideo, 0, 0);
+    ctx.setTransform(1,0,0,1,0,0);
+
+    cameraCanvas.toBlob(function(blob) {
+        if (!blob) { showError('Failed to capture image. Please try again.'); return; }
+        selfieFile = new File([blob], 'captured.jpg', { type:'image/jpeg' });
+
+        var url = cameraCanvas.toDataURL('image/jpeg');
+        selfieImg.src = url; selfieImg.style.display = 'block';
+        selfieZoomHint.style.display  = 'block';
+        faceGuideHint.textContent     = 'Captured - zoom if needed, then Verify';
+        faceGuideHint.style.color     = '#28a745';
+
+        stopCameraInternal();
+        cameraVideo.style.display        = 'none';
+        selfiePlaceholder.style.display  = 'none';
+        stopCameraBtn.style.display      = 'none';
+        captureBtn.style.display         = 'none';
+        selfieRetakeBtn.style.display    = 'inline-block';
+        selfiePanZoom.reset();
+        showError('');
+        checkReady();
+    }, 'image/jpeg', 0.95);
+});
+
+// =========================================================================
+// Helpers
+// =========================================================================
+function checkReady() {
+    verifyBtn.disabled = !(refFile && selfieFile);
+}
+
+function showError(msg) {
+    if (msg) { errorMsg.textContent = msg; errorMsg.classList.add('show'); }
+    else      { errorMsg.classList.remove('show'); }
+}
+
+// =========================================================================
+// Verify
+// =========================================================================
+verifyBtn.addEventListener('click', async function() {
+    if (!refFile || !selfieFile) { showError('Please provide both images.'); return; }
+
+    resultSection.classList.remove('show');
+    showError('');
+    loadingSpinner.classList.add('show');
+    verifyBtn.disabled = true;
+
+    try {
+        var fd = new FormData();
+        fd.append('image1', refFile);
+        fd.append('image2', selfieFile);
+
+        var resp = await fetch('/api/v1/compare', { method:'POST', body:fd });
+        var data = await resp.json();
+
+        if (resp.ok) {
+            displayResults(data);
+        } else {
+            var msg = data.detail || 'Comparison failed.';
+            if (resp.status === 422)
+                msg = Array.isArray(data.detail) ? data.detail[0].msg : (data.detail || 'No face detected in one or both images.');
+            else if (resp.status === 413) msg = 'Image file is too large.';
+            else if (resp.status === 415) msg = 'Unsupported image format. Use JPEG or PNG.';
+            showError(msg);
+        }
+    } catch(err) {
+        showError('Failed to connect to server. Please ensure the API is running.');
+    } finally {
+        loadingSpinner.classList.remove('show');
+        checkReady();
+    }
+});
+
+// =========================================================================
+// Display results
+// =========================================================================
+function displayResults(data) {
+    var score  = data.face_similarity_score != null ? data.face_similarity_score : 0;
+    var status = data.match_status || (data.is_match ? 'Match' : 'No Match');
+
+    var headlineEl = document.getElementById('resultHeadline');
+    if (status === 'Match') {
+        headlineEl.textContent = 'IDENTITY VERIFIED';
+        headlineEl.className   = 'result-headline match';
+    } else if (status === 'Possible Match') {
+        headlineEl.textContent = 'POSSIBLE MATCH';
+        headlineEl.className   = 'result-headline possible';
+    } else {
+        headlineEl.textContent = 'IDENTITY NOT VERIFIED';
+        headlineEl.className   = 'result-headline no-match';
+    }
+
+    var barColor = status === 'Match'
+        ? 'linear-gradient(90deg,#28a745,#20c997)'
+        : status === 'Possible Match'
+            ? 'linear-gradient(90deg,#e67e22,#f39c12)'
+            : 'linear-gradient(90deg,#dc3545,#e74c3c)';
+
+    var scoreColor = status === 'Match' ? '#28a745' : status === 'Possible Match' ? '#e67e22' : '#dc3545';
+
+    var scoreEl = document.getElementById('scoreBig');
+    scoreEl.textContent = score.toFixed(1) + '%';
+    scoreEl.style.color = scoreColor;
+
+    setTimeout(function() {
+        var fill = document.getElementById('simFill');
+        fill.style.width      = Math.min(score, 100) + '%';
+        fill.style.background = barColor;
+        document.getElementById('simFillText').textContent = score.toFixed(1) + '%';
+    }, 80);
+
+    document.getElementById('resMatchStatus').textContent = status;
+    document.getElementById('resMatchStatus').style.color = scoreColor;
+    document.getElementById('resSimilarity').textContent  = score.toFixed(2) + '%';
+    document.getElementById('resSimilarity').style.color  = scoreColor;
+    document.getElementById('resLatency').textContent     = (data.latency_ms || 0).toFixed(0) + ' ms';
+
+    resultSection.classList.add('show');
+    resultSection.scrollIntoView({ behavior:'smooth', block:'nearest' });
+}
+
+// Initial state
+checkReady();
+</script>
+</body>
+</html>

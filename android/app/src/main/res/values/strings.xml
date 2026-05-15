@@ -1,0 +1,47 @@
+<resources>
+    <string name="app_name">Digilocker Face Match</string>
+    <string name="header_ministry">MINISTRY OF ELECTRONICS &amp; INFORMATION TECHNOLOGY</string>
+    <string name="header_title">Digilocker Face Match Detection</string>
+    <string name="header_subtitle">Secure face verification for digital document authentication</string>
+
+    <!-- Badges -->
+    <string name="badge_ondevice">✅ On-Device AI</string>
+    <string name="badge_offline">🔒 Fully Offline</string>
+    <string name="badge_govt">🏛️ Govt. Grade Security</string>
+
+    <!-- Reference panel -->
+    <string name="title_reference">📋 Reference Document (ID)</string>
+    <string name="hint_reference">Tap to upload an ID / Aadhaar photo</string>
+    <string name="btn_choose_image">&#x1F4C2; Choose Document Image</string>
+    <string name="btn_clear">&#x2715; Clear</string>
+
+    <!-- Camera panel -->
+    <string name="title_selfie">📸 Live Capture (Selfie)</string>
+    <string name="hint_camera">Tap "Start Camera" to begin live capture</string>
+    <string name="btn_start_camera">&#x1F3A5; Start Camera</string>
+    <string name="btn_stop_camera">&#x23F9; Stop Camera</string>
+    <string name="btn_capture">&#x1F4F8; Capture Photo</string>
+    <string name="btn_retake">&#x21BA; Retake</string>
+    <string name="btn_upload_selfie">&#x1F4E4; Upload Photo</string>
+    <string name="hint_selfie_zoom">👆 Pinch to zoom  •  Drag to position face, then tap Verify</string>
+
+    <!-- Action -->
+    <string name="btn_verify">🔐 Verify Identity</string>
+    <string name="loading_text">Verifying identity… please wait</string>
+
+    <!-- Results -->
+    <string name="label_similarity">Similarity Score</string>
+    <string name="label_match_status">Match Status</string>
+    <string name="label_similarity_score">📊 Face Similarity Score</string>
+
+    <!-- Footer -->
+    <string name="footer">© 2026 Digilocker  |  Ministry of Electronics &amp; IT, Government of India</string>
+
+    <!-- Errors -->
+    <string name="err_camera_denied">Camera permission is required to capture a live photo</string>
+    <string name="err_no_face_ref">No face detected in the reference document image</string>
+    <string name="err_no_face_selfie">No face detected in the selfie — ensure your face is clearly visible and well-lit</string>
+    <string name="err_embedding_ref">Could not extract face features from the reference image</string>
+    <string name="err_embedding_selfie">Could not extract face features from the selfie</string>
+    <string name="err_model_missing">Model file not found. Copy w600k_mbf.onnx to the assets folder and rebuild.</string>
+</resources>
