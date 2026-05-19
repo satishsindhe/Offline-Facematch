@@ -12,15 +12,16 @@ internet connection required at runtime.
 
 1. [Tech Stack](#tech-stack)
 2. [Project Structure](#project-structure)
-3. [Prerequisites](#prerequisites)
-4. [Setup — Local Development](#setup--local-development)
-5. [Configuration Reference](#configuration-reference)
-6. [Running the Server](#running-the-server)
-7. [API Reference](#api-reference)
-8. [curl Examples](#curl-examples)
-9. [Running Tests](#running-tests)
-10. [Docker](#docker)
-11. [Troubleshooting](#troubleshooting)
+3. [Branch Strategy](#branch-strategy)
+4. [Prerequisites](#prerequisites)
+5. [Setup — Local Development](#setup--local-development)
+6. [Configuration Reference](#configuration-reference)
+7. [Running the Server](#running-the-server)
+8. [API Reference](#api-reference)
+9. [curl Examples](#curl-examples)
+10. [Running Tests](#running-tests)
+11. [Docker](#docker)
+12. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -52,17 +53,40 @@ face-match-offline-model/
 │   │   ├── model_loader.py   # InsightFace FaceAnalysis init (CPUExecutionProvider)
 │   │   ├── face_detector.py  # Face detection, multi-face policy, embedding extraction
 │   │   └── matcher.py        # Cosine similarity → 0-100 score + match flag
+│   ├── static/
+│   │   └── face_match.html   # Browser UI served at /
 │   └── utils/
 │       └── image_utils.py    # In-memory decode, content-type & size validation
+├── docs/
+│   ├── architecture/
+│   │   ├── overview.md       # System diagram, component breakdown, tech stack
+│   │   └── data_flow.md      # Dependency graph, startup sequence, embedding pipeline
+│   ├── api/
+│   │   ├── endpoints.md      # Full endpoint reference with cURL & Python examples
+│   │   └── schemas.md        # Pydantic schema reference
+│   └── deployment/
+│       ├── local.md          # Local development setup guide
+│       ├── docker.md         # Docker & Docker Compose deployment guide
+│       └── production.md     # Gunicorn + systemd + Nginx production guide
+├── models/
+│   └── buffalo_sc/
+│       ├── det_500m.onnx     # RetinaFace face detector (must be pre-downloaded)
+│       └── w600k_mbf.onnx    # MobileFaceNet ArcFace embedder (must be pre-downloaded)
+├── scripts/
+│   ├── download_models.py    # One-command InsightFace model weight downloader
+│   ├── check_env.py          # Pre-flight validator (Python, packages, model files)
+│   └── generate_test_images.py # Synthetic test image generator for CI
 ├── tests/
 │   ├── conftest.py           # Shared fixtures, image factories, embedding helpers
 │   ├── test_health.py        # /health and /version tests
 │   ├── test_compare.py       # /compare success, no-face, invalid upload tests
 │   └── test_matcher.py       # Pure unit tests for FaceMatcher (no HTTP)
-├── models/                   # ONNX model weights — must be pre-downloaded for production
-├── requirements.txt
-├── .env.example
-└── README.md
+├── .env.example              # Annotated configuration reference
+├── .gitignore
+├── CHANGELOG.md
+├── LICENSE                   # MIT
+├── README.md
+└── requirements.txt
 ```
 
 ---
@@ -569,6 +593,62 @@ OpenCV requires a system GL library.
 # Debian / Ubuntu
 apt-get install -y libgl1 libglib2.0-0
 ```
+
+---
+
+## Branch Strategy
+
+This repository follows a **GitFlow**-inspired branching model.
+
+```
+main
+  └── develop
+        ├── feature/android-optimization
+        ├── feature/web-threshold-tuning
+        └── bugfix/cosine-score
+```
+
+| Branch                          | Purpose                                                                                   | Base      |
+|---------------------------------|-------------------------------------------------------------------------------------------|-----------|
+| `main`                          | Production-ready, stable code. Only receives merges from `develop` via pull request.      | —         |
+| `develop`                       | Integration branch. All features and bug fixes are merged here before promoting to `main`.| `main`    |
+| `feature/android-optimization`  | On-device ONNX Runtime performance improvements for the Android app (NNAPI, session opts).| `develop` |
+| `feature/web-threshold-tuning`  | Makes similarity thresholds (`MATCH_THRESHOLD`, `POSSIBLE_MATCH_THRESHOLD`) fully configurable via environment variables instead of hard-coded values. | `develop` |
+| `bugfix/cosine-score`           | Fixes cosine similarity clipping: raw dot product of unit vectors is in `[-1, 1]`; previous code clamped to `[0, 1]`, discarding negative scores for clear impostors. | `develop` |
+
+### Branch Workflow
+
+```bash
+# 1. Start a new feature from develop
+git checkout develop
+git pull origin develop
+git checkout -b feature/my-feature
+
+# 2. Work, commit
+git add .
+git commit -m "feat: describe change"
+
+# 3. Merge back into develop via PR
+git checkout develop
+git merge --no-ff feature/my-feature
+
+# 4. When develop is stable, promote to main
+git checkout main
+git merge --no-ff develop
+git tag -a v1.1.0 -m "Release v1.1.0"
+```
+
+### Commit Message Convention
+
+| Prefix    | Use for                                      |
+|-----------|----------------------------------------------|
+| `feat:`   | New feature                                  |
+| `fix:`    | Bug fix                                      |
+| `perf:`   | Performance improvement                      |
+| `docs:`   | Documentation only                           |
+| `test:`   | Adding or updating tests                     |
+| `chore:`  | Build, tooling, dependency updates           |
+| `refactor:` | Code restructure with no behaviour change  |
 
 ---
 
