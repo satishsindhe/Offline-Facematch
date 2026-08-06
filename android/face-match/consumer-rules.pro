@@ -1,0 +1,5 @@
+-keep class ai.onnxruntime.** { *; }
+-keepclassmembers class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**

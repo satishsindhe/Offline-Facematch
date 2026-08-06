@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.13)
+project(appmodules)
+
+# RN's standard New Architecture application setup. The explicit C++ runtime
+# link works around Windows/NDK installations where clang++ does not add it to
+# CMAKE_CXX_IMPLICIT_LINK_LIBRARIES during toolchain probing.
+include(${REACT_ANDROID_DIR}/cmake-utils/ReactNative-application.cmake)
+target_link_libraries(${CMAKE_PROJECT_NAME} c++_shared)

@@ -72,6 +72,21 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+def releaseStoreFilePath = System.getenv("FACEMATCH_RELEASE_STORE_FILE")
+def releaseStorePassword = System.getenv("FACEMATCH_RELEASE_STORE_PASSWORD")
+def releaseKeyAlias = System.getenv("FACEMATCH_RELEASE_KEY_ALIAS")
+def releaseKeyPassword = System.getenv("FACEMATCH_RELEASE_KEY_PASSWORD")
+def hasReleaseSigning = [
+    releaseStoreFilePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+].every { value -> value != null && !value.trim().isEmpty() }
+def allowTestReleaseSigning = providers.gradleProperty("allowTestReleaseSigning")
+    .orElse("false")
+    .get()
+    .toBoolean()
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -85,6 +100,12 @@ android {
         versionCode 1
         versionName "1.0"
     }
+    externalNativeBuild {
+        cmake {
+            path "src/main/jni/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -92,22 +113,49 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFilePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Production credentials are supplied outside source control.
+            // Debug signing requires an explicit local-test opt-in.
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            } else if (allowTestReleaseSigning) {
+                logger.warn("Building a TEST-ONLY release signed with the Android debug key")
+                signingConfig signingConfigs.debug
+            }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }
     }
 }
 
+gradle.taskGraph.whenReady { graph ->
+    def packagesRelease = graph.allTasks.any { task ->
+        task.project == project && task.name == "packageRelease"
+    }
+    if (packagesRelease && !hasReleaseSigning && !allowTestReleaseSigning) {
+        throw new GradleException(
+            "Production release signing is not configured. Set the FACEMATCH_RELEASE_* " +
+            "environment variables, or use -PallowTestReleaseSigning=true for local testing only."
+        )
+    }
+}
+
 dependencies {
+    implementation project(':face-match')
+
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
@@ -115,5 +163,13 @@ dependencies {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor
+    }
+}
+
+android {
+    packagingOptions {
+        resources {
+            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt"]
+        }
     }
 }
