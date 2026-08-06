@@ -40,6 +40,7 @@ dependencies {
     implementation("androidx.camera:camera-view:${cameraxVersion}")
 
     // Both artifacts package their models/native runtimes in the APK and work offline.
-    implementation("com.google.mlkit:face-detection:16.1.6")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.3")
+    // Use versions that include 16 KB page-size compatible Android native libraries.
+    implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 }

@@ -141,6 +141,19 @@ android {
     }
 }
 
+android {
+    packagingOptions {
+        jniLibs {
+            // Keep shared libraries in the modern APK/AAB packaging path so
+            // zipalign can page-align them for 16 KB devices.
+            useLegacyPackaging = false
+        }
+        resources {
+            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt"]
+        }
+    }
+}
+
 gradle.taskGraph.whenReady { graph ->
     def packagesRelease = graph.allTasks.any { task ->
         task.project == project && task.name == "packageRelease"
@@ -163,13 +176,5 @@ dependencies {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor
-    }
-}
-
-android {
-    packagingOptions {
-        resources {
-            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt"]
-        }
     }
 }
