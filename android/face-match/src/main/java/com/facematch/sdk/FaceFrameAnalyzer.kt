@@ -21,9 +21,12 @@ data class FaceFrameResult(
     val pitch: Float = 0f,
     val roll: Float = 0f,
     val leftEyeOpenProbability: Float? = null,
-    val rightEyeOpenProbability: Float? = null
+    val rightEyeOpenProbability: Float? = null,
+    val antiSpoof: AntiSpoofResult? = null,
+    val faceCount: Int = if (rect == null) 0 else 1
 ) {
     val hasFace: Boolean get() = rect != null
+    val hasMultipleFaces: Boolean get() = faceCount > 1
     val isGoodPose: Boolean
         get() = hasFace && abs(yaw) <= 12f && abs(roll) <= 15f && abs(pitch) <= 12f
 
@@ -43,8 +46,12 @@ data class FaceFrameResult(
 /** CameraX analyzer backed by the bundled, on-device ML Kit face detector. */
 class FaceFrameAnalyzer(
     private val onResult: (FaceFrameResult) -> Unit,
-    private val onPreviewFrame: (Bitmap) -> Unit
+    private val onPreviewFrame: (Bitmap) -> Unit,
+    private val classifyAntiSpoof: (Bitmap, RectF, Float) -> AntiSpoofResult
 ) : ImageAnalysis.Analyzer {
+
+    @Volatile
+    private var antiSpoofThreshold = AntiSpoofHelper.DEFAULT_THRESHOLD
 
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
@@ -69,8 +76,18 @@ class FaceFrameAnalyzer(
         detector.process(InputImage.fromBitmap(bitmap, 0))
             .addOnSuccessListener { faces ->
                 val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-                onResult(face?.toFrameResult(imageWidth, imageHeight)
-                    ?: FaceFrameResult(null, null, imageWidth, imageHeight))
+                val frame = face?.toFrameResult(imageWidth, imageHeight, faces.size)
+                    ?: FaceFrameResult(null, null, imageWidth, imageHeight)
+                // Passive anti-spoofing is deliberately evaluated after ML Kit
+                // face detection and before the active-liveness state machine.
+                // More than one face fails closed before any identity inference.
+                onResult(if (face == null || faces.size != 1) frame else frame.copy(
+                    antiSpoof = classifyAntiSpoof(
+                        bitmap,
+                        RectF(face.boundingBox),
+                        antiSpoofThreshold
+                    )
+                ))
             }
             .addOnFailureListener {
                 onResult(FaceFrameResult(null, null, imageWidth, imageHeight))
@@ -87,7 +104,15 @@ class FaceFrameAnalyzer(
             }
     }
 
-    private fun Face.toFrameResult(imageWidth: Int, imageHeight: Int): FaceFrameResult {
+    fun setAntiSpoofThreshold(value: Float) {
+        antiSpoofThreshold = AntiSpoofHelper.sanitizeThreshold(value)
+    }
+
+    private fun Face.toFrameResult(
+        imageWidth: Int,
+        imageHeight: Int,
+        detectedFaceCount: Int
+    ): FaceFrameResult {
         val cx = boundingBox.exactCenterX()
         val cy = boundingBox.exactCenterY()
         val width = boundingBox.width().toFloat()
@@ -122,7 +147,8 @@ class FaceFrameAnalyzer(
             pitch = headEulerAngleX,
             roll = headEulerAngleZ,
             leftEyeOpenProbability = leftEyeOpenProbability,
-            rightEyeOpenProbability = rightEyeOpenProbability
+            rightEyeOpenProbability = rightEyeOpenProbability,
+            faceCount = detectedFaceCount
         )
     }
 

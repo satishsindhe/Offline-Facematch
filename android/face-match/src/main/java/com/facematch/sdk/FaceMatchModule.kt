@@ -59,7 +59,9 @@ class FaceMatchModule(private val reactContext: ReactApplicationContext) :
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            // Keep access scoped to this foreground task. The SDK does not
+            // retain a long-lived grant to the user's photo provider.
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         runCatching { activity.startActivityForResult(intent, PICK_IMAGE_REQUEST) }
             .onFailure {
@@ -99,13 +101,41 @@ class FaceMatchModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun compareFaces(referenceUri: String, selfieUri: String, promise: Promise) {
+        compareFacesInternal(
+            referenceUri,
+            selfieUri,
+            AntiSpoofHelper.DEFAULT_THRESHOLD,
+            promise
+        )
+    }
+
+    @ReactMethod
+    fun compareFacesWithThreshold(
+        referenceUri: String,
+        selfieUri: String,
+        antiSpoofThreshold: Double,
+        promise: Promise
+    ) {
+        compareFacesInternal(referenceUri, selfieUri, antiSpoofThreshold.toFloat(), promise)
+    }
+
+    private fun compareFacesInternal(
+        referenceUri: String,
+        selfieUri: String,
+        antiSpoofThreshold: Float,
+        promise: Promise
+    ) {
         scope.launch {
             var reference: Bitmap? = null
             var selfie: Bitmap? = null
             try {
                 reference = BitmapUtils.decode(reactContext, referenceUri)
                 selfie = BitmapUtils.decode(reactContext, selfieUri)
-                val result = FaceMatchRuntime.get(reactContext).compare(reference, selfie)
+                val result = FaceMatchRuntime.get(reactContext).compare(
+                    reference,
+                    selfie,
+                    AntiSpoofHelper.sanitizeThreshold(antiSpoofThreshold)
+                )
                 promise.resolve(result.toWritableMap())
             } catch (error: Throwable) {
                 reject(promise, error)
@@ -140,6 +170,16 @@ class FaceMatchModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    /** Deletes only camera captures created inside this SDK's private cache. */
+    @ReactMethod
+    fun discardCapture(uri: String, promise: Promise) {
+        scope.launch {
+            runCatching { PrivateCaptureStore.deleteIfOwned(reactContext, uri) }
+                .onSuccess { promise.resolve(it) }
+                .onFailure { promise.reject("E_CAPTURE_CLEANUP", "Unable to remove private capture") }
+        }
+    }
+
     private fun withBitmap(
         uri: String,
         promise: Promise,
@@ -171,14 +211,7 @@ class FaceMatchModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(null)
             return
         }
-        val uri = requireNotNull(data.data)
-        runCatching {
-            reactContext.contentResolver.takePersistableUriPermission(
-                uri,
-                data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }
-        promise.resolve(uri.toString())
+        promise.resolve(requireNotNull(data.data).toString())
     }
 
     override fun onNewIntent(intent: Intent) = Unit

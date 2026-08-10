@@ -29,6 +29,8 @@ export type EmbeddingResult = {
 
 export type FaceState = {
   hasFace: boolean;
+  faceCount: number;
+  hasMultipleFaces: boolean;
   isPositioned: boolean;
   isGoodPose: boolean;
   yaw: number;
@@ -36,6 +38,9 @@ export type FaceState = {
   roll: number;
   leftEyeOpenProbability?: number;
   rightEyeOpenProbability?: number;
+  antiSpoofStatus?: 'real' | 'spoof' | 'error';
+  antiSpoofRealScore?: number;
+  antiSpoofThreshold?: number;
 };
 
 export type LivenessState = {

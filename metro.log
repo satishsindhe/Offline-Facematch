@@ -1,0 +1,19 @@
+
+> FaceMatchApp@0.0.1 start
+> react-native start
+
+
+Welcome to React Native v0.79
+Starting dev server on http://localhost:8081
+
+Error: listen EADDRINUSE: address already in use :::8081
+    at Server.setupListenHandle [as _listen2] (node:net:1948:16)
+    at listenInCluster (node:net:2005:12)
+    at Server.listen (node:net:2110:7)
+    at G:\facematchrectnative050826\FaceMatchApp\node_modules\metro\src\index.flow.js:358:14
+    at new Promise (<anonymous>)
+    at earlyPortCheck (G:\facematchrectnative050826\FaceMatchApp\node_modules\metro\src\index.flow.js:354:11)
+    at exports.runServer (G:\facematchrectnative050826\FaceMatchApp\node_modules\metro\src\index.flow.js:128:9)
+    at Object.runServer [as func] (G:\facematchrectnative050826\FaceMatchApp\node_modules\@react-native\community-cli-plugin\dist\commands\start\runServer.js:147:47)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Command.handleAction (G:\facematchrectnative050826\FaceMatchApp\node_modules\@react-native-community\cli\build\index.js:139:9)

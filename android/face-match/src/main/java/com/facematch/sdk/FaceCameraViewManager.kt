@@ -28,6 +28,10 @@ class FaceCameraViewManager : SimpleViewManager<FaceCameraView>() {
     fun setAutoCaptureOnLiveness(view: FaceCameraView, value: Boolean) =
         view.setAutoCaptureOnLiveness(value)
 
+    @ReactProp(name = "antiSpoofThreshold", defaultFloat = AntiSpoofHelper.DEFAULT_THRESHOLD)
+    fun setAntiSpoofThreshold(view: FaceCameraView, value: Float) =
+        view.setAntiSpoofThreshold(value)
+
     override fun getCommandsMap(): Map<String, Int> = mapOf(
         "startCamera" to START_CAMERA,
         "stopCamera" to STOP_CAMERA,

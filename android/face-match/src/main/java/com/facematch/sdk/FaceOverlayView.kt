@@ -56,6 +56,17 @@ class FaceOverlayView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val alertPanelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E6B91C1C")
+        style = Paint.Style.FILL
+    }
+    private val alertTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 13f * scaledDensity
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        letterSpacing = 0.08f
+    }
 
     fun update(result: FaceFrameResult, progress: LivenessProgress) {
         frame = result
@@ -92,6 +103,7 @@ class FaceOverlayView(context: Context) : View(context) {
         )
 
         val color = when {
+            frame.hasMultipleFaces -> Color.parseColor("#EF4444")
             livenessComplete -> Color.parseColor("#4ADE80")
             !frame.hasFace -> Color.parseColor("#EF4444")
             !frame.isPositioned -> Color.parseColor("#F59E0B")
@@ -101,8 +113,29 @@ class FaceOverlayView(context: Context) : View(context) {
         cornerPaint.color = color
         canvas.drawRoundRect(guide, 20f * density, 20f * density, guidePaint)
         drawCornerBrackets(canvas, guide, 24f * density)
+        if (frame.hasMultipleFaces) drawMultipleFacesAlert(canvas, guide)
         cueAction?.let { drawActionCue(canvas, guide, it) }
         drawInstructionPanel(canvas, guide, color)
+    }
+
+    private fun drawMultipleFacesAlert(canvas: Canvas, guide: RectF) {
+        val panelHeight = 38f * density
+        val panelWidth = minOf(width * 0.86f, 290f * density)
+        val bottom = maxOf(panelHeight + 8f * density, guide.top - 12f * density)
+        val panel = RectF(
+            (width - panelWidth) / 2f,
+            bottom - panelHeight,
+            (width + panelWidth) / 2f,
+            bottom
+        )
+        canvas.drawRoundRect(panel, 19f * density, 19f * density, alertPanelPaint)
+        val baseline = panel.centerY() - (alertTextPaint.ascent() + alertTextPaint.descent()) / 2f
+        canvas.drawText(
+            "${frame.faceCount} FACES DETECTED — ONLY ONE ALLOWED",
+            panel.centerX(),
+            baseline,
+            alertTextPaint
+        )
     }
 
     private fun drawActionCue(canvas: Canvas, guide: RectF, action: LivenessAction) {

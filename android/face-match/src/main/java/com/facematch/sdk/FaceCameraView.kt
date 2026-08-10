@@ -27,11 +27,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.UUID
 
 @Suppress("DEPRECATION")
 class FaceCameraView(private val reactContext: ThemedReactContext) :
@@ -50,7 +48,12 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val livenessDetector = LivenessDetector()
-    private val analyzer = FaceFrameAnalyzer(::onFaceFrame, cameraFrameView::update)
+    private val faceMatchEngine = FaceMatchRuntime.get(reactContext)
+    private val analyzer = FaceFrameAnalyzer(
+        ::onFaceFrame,
+        cameraFrameView::update,
+        faceMatchEngine::classifyAntiSpoof
+    )
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var preview: Preview? = null
@@ -62,8 +65,12 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
     private var autoCaptureOnLiveness = false
     private var autoCaptureTriggered = false
     private var captureInProgress = false
+    @Volatile private var antiSpoofThreshold = AntiSpoofHelper.DEFAULT_THRESHOLD
+    @Volatile private var lastAntiSpoofStatus: AntiSpoofStatus? = null
+    @Volatile private var lastFaceCount = 0
     private var livenessProgress = livenessDetector.reset()
     private var lastLivenessSignature = ""
+    private var lastAntiSpoofErrorSignature = ""
     private var lastFaceEmitAt = 0L
 
     init {
@@ -79,6 +86,11 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
 
     fun setAutoCaptureOnLiveness(value: Boolean) {
         autoCaptureOnLiveness = value
+    }
+
+    fun setAntiSpoofThreshold(value: Float) {
+        antiSpoofThreshold = AntiSpoofHelper.sanitizeThreshold(value)
+        analyzer.setAntiSpoofThreshold(antiSpoofThreshold)
     }
 
     fun setAutoStart(value: Boolean) {
@@ -153,6 +165,8 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
         if (cameraStarted) emitCameraState("stopped")
         cameraStarted = false
         captureInProgress = false
+        lastAntiSpoofStatus = null
+        lastFaceCount = 0
         cameraFrameView.clear()
         overlayView.reset()
     }
@@ -161,6 +175,9 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
         livenessProgress = livenessDetector.reset(actions)
         lastLivenessSignature = ""
         autoCaptureTriggered = false
+        lastAntiSpoofStatus = null
+        lastFaceCount = 0
+        lastAntiSpoofErrorSignature = ""
         overlayView.reset()
         emitLiveness(livenessProgress)
     }
@@ -172,9 +189,24 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
             emitError("E_CAMERA_NOT_READY", "Camera is not ready")
             return
         }
+        if (lastFaceCount > 1) {
+            emitError("E_MULTIPLE_FACES", "Multiple faces detected. Only one person is allowed")
+            return
+        }
         if (requireLiveness && !livenessDetector.isComplete()) {
             emitError("E_LIVENESS_REQUIRED", "Complete all liveness actions before capture")
             return
+        }
+        when (lastAntiSpoofStatus) {
+            AntiSpoofStatus.SPOOF -> {
+                emitError("E_ANTI_SPOOF", "Passive anti-spoofing rejected the detected face")
+                return
+            }
+            AntiSpoofStatus.ERROR -> {
+                emitError("E_ANTI_SPOOF_MODEL", "Passive anti-spoofing is unavailable")
+                return
+            }
+            else -> Unit // The captured high-resolution image is checked again below.
         }
         captureInProgress = true
         capture.takePicture(
@@ -205,12 +237,9 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
     private fun processCapture(bitmap: Bitmap) {
         scope.launch {
             try {
-                val extraction = FaceMatchRuntime.get(context).extract(bitmap)
-                val directory = File(context.cacheDir, "face-match")
-                if (!directory.exists() && !directory.mkdirs()) {
-                    throw FaceMatchException("E_CAPTURE_FILE", "Unable to create the capture directory")
-                }
-                val file = File(directory, "capture-${UUID.randomUUID()}.jpg")
+                // Re-check the exact captured image before generating an embedding.
+                val extraction = faceMatchEngine.extractLive(bitmap, antiSpoofThreshold)
+                val file = PrivateCaptureStore.create(context)
                 FileOutputStream(file).use { stream ->
                     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream)) {
                         throw FaceMatchException("E_CAPTURE_FILE", "Unable to encode the captured image")
@@ -243,6 +272,8 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
     }
 
     private fun onFaceFrame(frame: FaceFrameResult) {
+        lastFaceCount = frame.faceCount
+        lastAntiSpoofStatus = frame.antiSpoof?.status
         val wasComplete = livenessProgress.isComplete
         val progress = livenessDetector.update(frame)
         livenessProgress = progress
@@ -253,6 +284,8 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
             lastFaceEmitAt = now
             emit("topFaceState", Arguments.createMap().apply {
                 putBoolean("hasFace", frame.hasFace)
+                putInt("faceCount", frame.faceCount)
+                putBoolean("hasMultipleFaces", frame.hasMultipleFaces)
                 putBoolean("isPositioned", frame.isPositioned)
                 putBoolean("isGoodPose", frame.isGoodPose)
                 putDouble("yaw", frame.yaw.toDouble())
@@ -260,7 +293,34 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
                 putDouble("roll", frame.roll.toDouble())
                 frame.leftEyeOpenProbability?.let { putDouble("leftEyeOpenProbability", it.toDouble()) }
                 frame.rightEyeOpenProbability?.let { putDouble("rightEyeOpenProbability", it.toDouble()) }
+                frame.antiSpoof?.let { antiSpoof ->
+                    putString("antiSpoofStatus", antiSpoof.status.wireName)
+                    antiSpoof.realScore?.let { putDouble("antiSpoofRealScore", it.toDouble()) }
+                    putDouble("antiSpoofThreshold", antiSpoof.threshold.toDouble())
+                }
             })
+        }
+
+        frame.antiSpoof?.let { antiSpoof ->
+            val errorSignature = "${antiSpoof.status}|${antiSpoof.errorMessage.orEmpty()}"
+            when (antiSpoof.status) {
+                AntiSpoofStatus.REAL -> lastAntiSpoofErrorSignature = ""
+                AntiSpoofStatus.SPOOF -> if (errorSignature != lastAntiSpoofErrorSignature) {
+                    lastAntiSpoofErrorSignature = errorSignature
+                    emitError(
+                        "E_ANTI_SPOOF",
+                        "Spoof detected (real score ${antiSpoof.realScore}, " +
+                            "threshold ${antiSpoof.threshold})"
+                    )
+                }
+                AntiSpoofStatus.ERROR -> if (errorSignature != lastAntiSpoofErrorSignature) {
+                    lastAntiSpoofErrorSignature = errorSignature
+                    emitError(
+                        "E_ANTI_SPOOF_MODEL",
+                        antiSpoof.errorMessage ?: "Passive anti-spoofing is unavailable"
+                    )
+                }
+            }
         }
 
         val signature = "${progress.currentAction?.wireName}|${progress.completedActions.size}|${progress.isComplete}|${progress.instruction}"

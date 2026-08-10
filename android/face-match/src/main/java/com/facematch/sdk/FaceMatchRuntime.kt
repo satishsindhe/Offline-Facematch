@@ -2,6 +2,7 @@ package com.facematch.sdk
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.RectF
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -14,7 +15,16 @@ class FaceMatchException(val errorCode: String, message: String, cause: Throwabl
 class FaceMatchEngine(context: Context) {
     private val detector = FaceDetectionHelper()
     private val embedder = FaceEmbeddingHelper(context.applicationContext)
+    private val antiSpoof = AntiSpoofHelper(context.applicationContext)
     private val inferenceMutex = Mutex()
+
+    val isReady: Boolean get() = antiSpoof.isReady
+
+    fun classifyAntiSpoof(
+        bitmap: Bitmap,
+        faceBounds: RectF,
+        threshold: Float
+    ): AntiSpoofResult = antiSpoof.classify(bitmap, faceBounds, threshold)
 
     suspend fun detect(bitmap: Bitmap): List<DetectedFace> = inferenceMutex.withLock {
         detector.detectFaces(bitmap)
@@ -22,6 +32,41 @@ class FaceMatchEngine(context: Context) {
 
     suspend fun extract(bitmap: Bitmap): FaceExtraction = inferenceMutex.withLock {
         val faces = detector.detectFaces(bitmap)
+        extractDetectedFace(bitmap, faces)
+    }
+
+    /** Fail-closed extraction path for live selfies and face comparison. */
+    suspend fun extractLive(
+        bitmap: Bitmap,
+        threshold: Float = AntiSpoofHelper.DEFAULT_THRESHOLD
+    ): FaceExtraction = inferenceMutex.withLock {
+        val faces = detector.detectFaces(bitmap)
+        if (faces.isEmpty()) {
+            throw FaceMatchException("E_NO_FACE", "No face detected in the image")
+        }
+        if (faces.size > 1) {
+            throw FaceMatchException(
+                "E_MULTIPLE_FACES",
+                "Multiple faces detected. Only one person is allowed"
+            )
+        }
+        val passiveResult = antiSpoof.classify(bitmap, faces.first().boundingBox, threshold)
+        when (passiveResult.status) {
+            AntiSpoofStatus.REAL -> Unit
+            AntiSpoofStatus.SPOOF -> throw FaceMatchException(
+                "E_ANTI_SPOOF",
+                "Passive anti-spoofing rejected the selfie " +
+                    "(real score ${passiveResult.realScore}, threshold ${passiveResult.threshold})"
+            )
+            AntiSpoofStatus.ERROR -> throw FaceMatchException(
+                "E_ANTI_SPOOF_MODEL",
+                passiveResult.errorMessage ?: "Passive anti-spoofing is unavailable"
+            )
+        }
+        extractDetectedFace(bitmap, faces)
+    }
+
+    private fun extractDetectedFace(bitmap: Bitmap, faces: List<DetectedFace>): FaceExtraction {
         if (faces.isEmpty()) {
             throw FaceMatchException("E_NO_FACE", "No face detected in the image")
         }
@@ -31,7 +76,7 @@ class FaceMatchEngine(context: Context) {
         } finally {
             if (cropped !== bitmap && !cropped.isRecycled) cropped.recycle()
         }
-        try {
+        return try {
             val embedding = embedder.getEmbedding(aligned)
                 ?: throw FaceMatchException("E_EMBEDDING", "Could not generate a face embedding")
             FaceExtraction(embedding, faces.size)
@@ -40,9 +85,13 @@ class FaceMatchEngine(context: Context) {
         }
     }
 
-    suspend fun compare(reference: Bitmap, selfie: Bitmap): FaceMatcherHelper.MatchResult {
+    suspend fun compare(
+        reference: Bitmap,
+        selfie: Bitmap,
+        antiSpoofThreshold: Float = AntiSpoofHelper.DEFAULT_THRESHOLD
+    ): FaceMatcherHelper.MatchResult {
         val referenceEmbedding = extract(reference).embedding
-        val selfieEmbedding = extract(selfie).embedding
+        val selfieEmbedding = extractLive(selfie, antiSpoofThreshold).embedding
         return FaceMatcherHelper.compare(referenceEmbedding, selfieEmbedding)
     }
 }
@@ -57,5 +106,5 @@ object FaceMatchRuntime {
         }
     }
 
-    fun isReady(context: Context): Boolean = runCatching { get(context) }.isSuccess
+    fun isReady(context: Context): Boolean = runCatching { get(context).isReady }.getOrDefault(false)
 }

@@ -27,16 +27,19 @@ const initialLiveness: LivenessState = {
 
 function App(): React.JSX.Element {
   const cameraRef = useRef<FaceCameraHandle>(null);
+  const activeCameraSessionRef = useRef(0);
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [cameraVisible, setCameraVisible] = useState(false);
   const [pendingCameraStart, setPendingCameraStart] = useState(false);
   const [cameraStarted, setCameraStarted] = useState(false);
+  const [cameraSessionId, setCameraSessionId] = useState(0);
   const [referenceUri, setReferenceUri] = useState<string>();
   const [selfieUri, setSelfieUri] = useState<string>();
   const [liveness, setLiveness] = useState(initialLiveness);
   const [result, setResult] = useState<MatchResult>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const cameraStarting = cameraVisible && !cameraStarted;
 
   useEffect(() => {
     FaceMatch.isModelReady()
@@ -66,6 +69,9 @@ function App(): React.JSX.Element {
     if (target === 'reference') {
       setReferenceUri(uri);
     } else {
+      if (selfieUri) {
+        await FaceMatch.discardCapture(selfieUri).catch(() => false);
+      }
       stopCamera();
       setSelfieUri(uri);
     }
@@ -91,9 +97,19 @@ function App(): React.JSX.Element {
       setError('Camera permission was denied.');
       return;
     }
+    if (selfieUri) {
+      await FaceMatch.discardCapture(selfieUri).catch(() => false);
+    }
     setSelfieUri(undefined);
     setResult(undefined);
     setLiveness(initialLiveness);
+    // A terminal anti-spoof error disposes the previous native camera view.
+    // Always mount a fresh view so a stopped CameraX executor/session cannot
+    // be reused by the next attempt.
+    const nextSessionId = activeCameraSessionRef.current + 1;
+    activeCameraSessionRef.current = nextSessionId;
+    setCameraSessionId(nextSessionId);
+    setCameraStarted(false);
     setCameraVisible(true);
     setPendingCameraStart(true);
   };
@@ -114,7 +130,10 @@ function App(): React.JSX.Element {
     setError(undefined);
     setResult(undefined);
     try {
-      setResult(await FaceMatch.compareFaces(referenceUri, selfieUri));
+      const matchResult = await FaceMatch.compareFaces(referenceUri, selfieUri);
+      setResult(matchResult);
+      await FaceMatch.discardCapture(selfieUri).catch(() => false);
+      setSelfieUri(undefined);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -158,20 +177,36 @@ function App(): React.JSX.Element {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>2. Live selfie and liveness</Text>
           {cameraVisible ? (
-            <View style={styles.cameraFrame}>
+            <View
+              style={[
+                styles.cameraFrame,
+                !cameraStarted && styles.cameraFrameHidden,
+              ]}>
               <FaceCamera
+                key={cameraSessionId}
                 ref={cameraRef}
                 style={styles.camera}
                 requireLiveness
                 autoCaptureOnLiveness
-                onLiveness={event => setLiveness(event.nativeEvent)}
+                onLiveness={event => {
+                  if (cameraSessionId === activeCameraSessionRef.current) {
+                    setLiveness(event.nativeEvent);
+                  }
+                }}
                 onCapture={event => {
+                  if (cameraSessionId !== activeCameraSessionRef.current) {
+                    return;
+                  }
                   setSelfieUri(event.nativeEvent.uri);
                   setResult(undefined);
                   setCameraVisible(false);
                   setPendingCameraStart(false);
+                  setCameraStarted(false);
                 }}
                 onCameraState={event => {
+                  if (cameraSessionId !== activeCameraSessionRef.current) {
+                    return;
+                  }
                   const started = event.nativeEvent.state === 'started';
                   setCameraStarted(started);
                   if (!started) {
@@ -179,20 +214,23 @@ function App(): React.JSX.Element {
                   }
                 }}
                 onError={event => {
+                  if (cameraSessionId !== activeCameraSessionRef.current) {
+                    return;
+                  }
+                  // Stop before unmounting. In particular, spoof detection can
+                  // race the native "stopped" event, so reset JS state here
+                  // instead of relying on that event to survive unmounting.
+                  cameraRef.current?.stopCamera();
                   setPendingCameraStart(false);
                   setCameraVisible(false);
+                  setCameraStarted(false);
+                  setLiveness(initialLiveness);
                   setError(event.nativeEvent.message);
                 }}
               />
             </View>
-          ) : !result ? (
-            <View style={styles.cameraPlaceholder}>
-              <Text style={styles.placeholderText}>
-                Tap Start camera to open the live capture frame
-              </Text>
-            </View>
           ) : null}
-          {!result ? (
+          {cameraStarted && !result ? (
             <>
               <Text style={styles.guidance}>{liveness.instruction}</Text>
               <Text style={styles.progressText}>
@@ -206,20 +244,26 @@ function App(): React.JSX.Element {
             </Pressable>
           ) : (
             <View style={styles.buttonRow}>
-            <Pressable style={styles.primaryButton} onPress={startCamera}>
-              <Text style={styles.primaryButtonText}>
-                {cameraStarted ? 'Restart liveness' : 'Start camera'}
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.stopButton,
-                !cameraStarted && styles.disabledButton,
-              ]}
-              disabled={!cameraStarted}
-              onPress={stopCamera}>
-              <Text style={styles.primaryButtonText}>Stop camera</Text>
-            </Pressable>
+              <Pressable
+                style={[
+                  styles.primaryButton,
+                  cameraStarting && styles.disabledButton,
+                ]}
+                disabled={cameraStarting}
+                onPress={startCamera}>
+                <Text style={styles.primaryButtonText}>
+                  {cameraStarting
+                    ? 'Starting camera…'
+                    : cameraStarted
+                      ? 'Restart liveness'
+                      : 'Start camera'}
+                </Text>
+              </Pressable>
+              {cameraStarted ? (
+                <Pressable style={styles.stopButton} onPress={stopCamera}>
+                  <Text style={styles.primaryButtonText}>Stop camera</Text>
+                </Pressable>
+              ) : null}
             </View>
           )}
           <Pressable style={styles.linkButton} onPress={() => chooseImage('selfie')}>
@@ -272,7 +316,7 @@ const styles = StyleSheet.create({
   imagePreview: {height: 190, width: '100%', resizeMode: 'contain', backgroundColor: '#F2F5F2', borderRadius: 10},
   selfiePreview: {height: 150, width: '100%', resizeMode: 'contain', backgroundColor: '#F2F5F2', borderRadius: 10, marginTop: 12},
   cameraFrame: {height: 390, overflow: 'hidden', borderRadius: 12, backgroundColor: '#111111'},
-  cameraPlaceholder: {height: 390, backgroundColor: '#F2F5F2', borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24},
+  cameraFrameHidden: {height: 0, borderRadius: 0},
   camera: {flex: 1},
   guidance: {color: '#102A1D', backgroundColor: '#E4F4E9', fontSize: 16, fontWeight: '800', textAlign: 'center', marginTop: 12, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 8},
   progressText: {color: '#40554A', fontSize: 13, fontWeight: '600', textAlign: 'center', marginTop: 6},

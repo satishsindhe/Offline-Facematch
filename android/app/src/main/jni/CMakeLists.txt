@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.13)
 project(appmodules)
 
+set(PACKAGE_NAME "com.facematchapp")
+
 # RN's standard New Architecture application setup. The explicit C++ runtime
 # link works around Windows/NDK installations where clang++ does not add it to
 # CMAKE_CXX_IMPLICIT_LINK_LIBRARIES during toolchain probing.

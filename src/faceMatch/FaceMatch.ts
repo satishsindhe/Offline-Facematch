@@ -11,7 +11,13 @@ type NativeFaceMatchModule = {
   detectFaces(uri: string): Promise<DetectionResult>;
   generateEmbedding(uri: string): Promise<EmbeddingResult>;
   compareFaces(referenceUri: string, selfieUri: string): Promise<MatchResult>;
+  compareFacesWithThreshold(
+    referenceUri: string,
+    selfieUri: string,
+    antiSpoofThreshold: number,
+  ): Promise<MatchResult>;
   compareEmbeddings(first: number[], second: number[]): Promise<MatchResult>;
+  discardCapture(uri: string): Promise<boolean>;
 };
 
 const LINKING_ERROR =
@@ -33,8 +39,21 @@ export const FaceMatch = {
   pickImage: async () => nativeModule().pickImage(),
   detectFaces: async (uri: string) => nativeModule().detectFaces(uri),
   generateEmbedding: async (uri: string) => nativeModule().generateEmbedding(uri),
-  compareFaces: async (referenceUri: string, selfieUri: string) =>
-    nativeModule().compareFaces(referenceUri, selfieUri),
+  compareFaces: async (
+    referenceUri: string,
+    selfieUri: string,
+    options?: {antiSpoofThreshold?: number},
+  ) => {
+    const threshold = options?.antiSpoofThreshold;
+    return threshold == null
+      ? nativeModule().compareFaces(referenceUri, selfieUri)
+      : nativeModule().compareFacesWithThreshold(
+          referenceUri,
+          selfieUri,
+          threshold,
+        );
+  },
   compareEmbeddings: async (first: number[], second: number[]) =>
     nativeModule().compareEmbeddings(first, second),
+  discardCapture: async (uri: string) => nativeModule().discardCapture(uri),
 };

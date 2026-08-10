@@ -25,6 +25,8 @@ export type FaceCameraProps = ViewProps & {
   autoStart?: boolean;
   requireLiveness?: boolean;
   autoCaptureOnLiveness?: boolean;
+  /** MiniFASNetV2 REAL-class probability required to begin active liveness. */
+  antiSpoofThreshold?: number;
   onFaceState?: (event: NativeSyntheticEvent<FaceState>) => void;
   onLiveness?: (event: NativeSyntheticEvent<LivenessState>) => void;
   onCapture?: (event: NativeSyntheticEvent<CaptureResult>) => void;

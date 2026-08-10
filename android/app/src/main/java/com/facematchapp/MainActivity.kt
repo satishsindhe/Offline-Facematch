@@ -1,6 +1,7 @@
 package com.facematchapp
 
 import android.os.Bundle
+import android.os.Build
 import android.view.WindowManager
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -14,6 +15,13 @@ class MainActivity : ReactActivity() {
     // Face images, liveness prompts, and match scores are biometric data. Keep
     // them out of screenshots, screen recordings, and recent-task thumbnails.
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
+    // Reject touches delivered through another app's overlay. On Android 12+
+    // also hide non-system overlay windows while biometric UI is visible.
+    window.decorView.filterTouchesWhenObscured = true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      window.setHideOverlayWindows(true)
+    }
   }
 
   /**

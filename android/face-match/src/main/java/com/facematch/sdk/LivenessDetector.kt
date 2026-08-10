@@ -48,11 +48,30 @@ class LivenessDetector {
     }
 
     fun update(frame: FaceFrameResult): LivenessProgress {
-        if (currentIndex >= actions.size) return progress("✓ Liveness complete • Hold still")
         if (!frame.hasFace) {
             resetCurrentSignal()
             return progress("No face detected • Move into the guide")
         }
+        if (frame.hasMultipleFaces) {
+            resetAllProgress()
+            return progress("Multiple faces detected • Only one person is allowed")
+        }
+        when (frame.antiSpoof?.status) {
+            AntiSpoofStatus.REAL -> Unit
+            AntiSpoofStatus.SPOOF -> {
+                resetAllProgress()
+                return progress("Spoof detected • Use a live face")
+            }
+            AntiSpoofStatus.ERROR -> {
+                resetAllProgress()
+                return progress("Anti-spoof unavailable • Capture blocked")
+            }
+            null -> {
+                resetCurrentSignal()
+                return progress("Checking live face • Hold still")
+            }
+        }
+        if (currentIndex >= actions.size) return progress("✓ Liveness complete • Hold still")
         if (!frame.isPositioned) {
             resetCurrentSignal()
             return progress("Center your face inside the guide")
@@ -131,6 +150,11 @@ class LivenessDetector {
         neutralFrames = 0
         blinkClosedDetected = false
         needsNeutral = true
+    }
+
+    private fun resetAllProgress() {
+        currentIndex = 0
+        resetCurrentSignal()
     }
 
     private fun actionInstruction(action: LivenessAction): String =
