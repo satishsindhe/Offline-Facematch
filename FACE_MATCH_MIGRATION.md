@@ -14,7 +14,7 @@ The migrated implementation lives in the reusable Android library module
   model is packaged at `assets/w600k_mbf.onnx`; the passive anti-spoof model is
   packaged at `assets/anti_spoof_minifasnet_v2.onnx`.
 - Passive MiniFASNetV2 runs immediately after face detection. Only a REAL
-  result can advance the active left/right/up/down/blink state machine. The
+  result can advance the active clockwise-circle-then-blink state machine. The
   exact captured selfie is checked again before embedding or face matching.
 
 The bridge is deliberately a standard `ReactPackage`/Native Module and View
@@ -66,7 +66,8 @@ const sameEmbeddings = await FaceMatch.compareEmbeddings(
 
 `FaceCamera` exposes `startCamera`, `stopCamera`, `startLiveness`, and `capture`
 through its ref. It emits `onFaceState`, `onLiveness`, `onCapture`, `onError`,
-and `onCameraState`. The default liveness order is left, right, up, down, blink;
+and `onCameraState`. The default liveness order is a slow clockwise head circle
+followed by a blink;
 call `startLiveness(actions)` to provide a different subset/order.
 
 `FaceCamera` accepts `antiSpoofThreshold` in the inclusive range `0..1`; the
@@ -82,8 +83,9 @@ and `hasMultipleFaces`; final live-selfie extraction also fails closed with
 `E_MULTIPLE_FACES`.
 
 Each action begins from a neutral face-forward frame and completes on the first
-clear matching pose. Blink uses an open-closed-open transition so a natural
-short blink is recognized without repeated attempts. Set
+clear matching pose. The circle is completed through paced top, right, bottom,
+left, top, and center checkpoints. Blink uses an open-closed-open transition so
+a natural short blink is recognized without repeated attempts. Set
 `autoCaptureOnLiveness` to capture automatically as soon as the final blink has
 reopened; capture remains blocked until liveness completes when
 `requireLiveness` is true. Captures are stored in the app cache and returned as

@@ -3,6 +3,8 @@ package com.facematch.sdk
 import kotlin.math.abs
 
 enum class LivenessAction(val wireName: String, val instruction: String) {
+    CIRCLE("circle", "Slowly move your head clockwise around the circle"),
+    // Retained for callers that explicitly request the legacy challenges.
     LEFT("left", "Turn your head slightly left"),
     RIGHT("right", "Turn your head slightly right"),
     UP("up", "Look slightly up"),
@@ -15,42 +17,51 @@ data class LivenessProgress(
     val completedActions: List<LivenessAction>,
     val isComplete: Boolean,
     val instruction: String,
-    val cueAction: LivenessAction? = null
+    val cueAction: LivenessAction? = null,
+    /** Current checkpoint in the clockwise circle, used only by the native overlay. */
+    val circleStage: Int = 0,
+    /** Clockwise ring completion in the inclusive range 0..1. */
+    val circleProgress: Float = 0f
 )
 
 /**
- * Deterministic active-liveness state machine. Every gesture must start from a
- * neutral pose, which prevents one held pose from satisfying multiple actions.
- * A decisive matching frame completes directional actions immediately. Blink
- * uses an explicit open -> closed -> open transition so a normal short blink
- * is not missed between analysis frames and capture starts with open eyes.
+ * Deterministic active-liveness state machine. The default challenge is one
+ * continuous, paced clockwise head circuit followed by an open -> closed ->
+ * open blink. The reopened-eye frame completes liveness and is therefore the
+ * frame from which automatic capture is requested.
  */
 class LivenessDetector {
-    private var actions = LivenessAction.entries.toList()
+    private var actions = DEFAULT_ACTIONS
     private var currentIndex = 0
     private var needsNeutral = true
     private var stableFrames = 0
     private var neutralFrames = 0
     private var blinkClosedDetected = false
+    private var circleStage = 0
+    private var circleStageStartedAtMs = 0L
+    private var circleProgressValue = 0f
 
     fun reset(requested: List<String>? = null): LivenessProgress {
         actions = requested
             ?.mapNotNull { name -> LivenessAction.entries.firstOrNull { it.wireName == name.lowercase() } }
             ?.distinct()
             ?.takeIf { it.isNotEmpty() }
-            ?: LivenessAction.entries.toList()
+            ?: DEFAULT_ACTIONS
         currentIndex = 0
         needsNeutral = true
         stableFrames = 0
         neutralFrames = 0
         blinkClosedDetected = false
-        return progress("Center your face • Steps start automatically")
+        circleStage = 0
+        circleStageStartedAtMs = 0L
+        circleProgressValue = 0f
+        return progress("Keep your face centered • Follow the dot gently")
     }
 
     fun update(frame: FaceFrameResult): LivenessProgress {
         if (!frame.hasFace) {
-            resetCurrentSignal()
-            return progress("No face detected • Move into the guide")
+            pauseCurrentSignal()
+            return progress("No face detected • Move into the circle")
         }
         if (frame.hasMultipleFaces) {
             resetAllProgress()
@@ -67,18 +78,18 @@ class LivenessDetector {
                 return progress("Anti-spoof unavailable • Capture blocked")
             }
             null -> {
-                resetCurrentSignal()
+                pauseCurrentSignal()
                 return progress("Checking live face • Hold still")
             }
         }
-        if (currentIndex >= actions.size) return progress("✓ Liveness complete • Hold still")
+        if (currentIndex >= actions.size) return progress("✓ Liveness complete • Capturing")
         if (!frame.isPositioned) {
-            resetCurrentSignal()
-            return progress("Center your face inside the guide")
+            pauseCurrentSignal()
+            return progress("Move back toward the center • Progress is saved")
         }
         if (abs(frame.roll) > 25f) {
-            resetCurrentSignal()
-            return progress("Keep your head upright")
+            pauseCurrentSignal()
+            return progress("Keep your head upright • Progress is saved")
         }
 
         val leftEye = frame.leftEyeOpenProbability
@@ -86,50 +97,89 @@ class LivenessDetector {
         val eyesOpen = (leftEye ?: 1f) >= 0.52f && (rightEye ?: 1f) >= 0.52f
         val eyesClosed = leftEye != null && rightEye != null &&
             leftEye <= 0.50f && rightEye <= 0.50f && (leftEye + rightEye) / 2f <= 0.42f
-        val neutral = abs(frame.yaw) < 11f && abs(frame.pitch) < 11f && eyesOpen
+        val neutral = abs(frame.yaw) < NEUTRAL_DEGREES &&
+            abs(frame.pitch) < NEUTRAL_DEGREES && eyesOpen
 
         if (needsNeutral) {
             neutralFrames = if (neutral) neutralFrames + 1 else 0
-            if (neutralFrames >= 1) {
+            if (neutralFrames >= REQUIRED_STABLE_FRAMES) {
                 needsNeutral = false
                 neutralFrames = 0
+                circleStageStartedAtMs = nowMs()
             }
             return if (needsNeutral) {
-                progress("Face forward • Next: ${actions[currentIndex].instruction.lowercase()}")
+                progress("Look straight at the camera • Starting automatically")
             } else {
                 progress(actionInstruction(actions[currentIndex]), actions[currentIndex])
             }
         }
 
-        val action = actions[currentIndex]
-        if (action == LivenessAction.BLINK) {
-            if (!blinkClosedDetected) {
-                if (eyesClosed) {
-                    blinkClosedDetected = true
-                    return progress("Step ${currentIndex + 1}/${actions.size} • Open your eyes", action)
-                }
-                return progress(actionInstruction(action), action)
-            }
-
-            if (eyesOpen) return completeCurrentAction()
-            return progress("Step ${currentIndex + 1}/${actions.size} • Open your eyes", action)
+        return when (val action = actions[currentIndex]) {
+            LivenessAction.CIRCLE -> updateCircle(frame, neutral)
+            LivenessAction.BLINK -> updateBlink(eyesOpen, eyesClosed, action)
+            else -> updateLegacyDirection(frame, action)
         }
-
-        val matches = when (action) {
-            // The preview is mirrored, so these signs follow the user's screen direction.
-            LivenessAction.LEFT -> frame.yaw >= 15f
-            LivenessAction.RIGHT -> frame.yaw <= -15f
-            LivenessAction.UP -> frame.pitch >= 12f
-            LivenessAction.DOWN -> frame.pitch <= -12f
-            LivenessAction.BLINK -> false
-        }
-
-        stableFrames = if (matches) stableFrames + 1 else 0
-        if (stableFrames >= 1) return completeCurrentAction()
-        return progress(actionInstruction(action), action)
     }
 
     fun isComplete(): Boolean = currentIndex >= actions.size
+
+    private fun updateCircle(frame: FaceFrameResult, neutral: Boolean): LivenessProgress {
+        val matches = when (circleStage) {
+            0, 4 -> frame.pitch >= CIRCLE_PITCH_DEGREES
+            1 -> frame.yaw <= -CIRCLE_YAW_DEGREES
+            2 -> frame.pitch <= -CIRCLE_PITCH_DEGREES
+            3 -> frame.yaw >= CIRCLE_YAW_DEGREES
+            else -> neutral
+        }
+        circleProgressValue = maxOf(circleProgressValue, circleProgress(frame))
+        stableFrames = if (matches) stableFrames + 1 else 0
+        val stageOldEnough = nowMs() - circleStageStartedAtMs >= MIN_CIRCLE_STAGE_MS
+        if (stableFrames >= REQUIRED_STABLE_FRAMES && stageOldEnough) {
+            circleStage++
+            stableFrames = 0
+            circleStageStartedAtMs = nowMs()
+            circleProgressValue = completedStageProgress(circleStage)
+            if (circleStage > LAST_CIRCLE_STAGE) return completeCurrentAction()
+        }
+        return progress(
+            circleInstruction(),
+            LivenessAction.CIRCLE,
+            circleProgressValue
+        )
+    }
+
+    private fun updateBlink(
+        eyesOpen: Boolean,
+        eyesClosed: Boolean,
+        action: LivenessAction
+    ): LivenessProgress {
+        if (!blinkClosedDetected) {
+            if (eyesClosed) {
+                blinkClosedDetected = true
+                return progress("Final step • Open your eyes", action)
+            }
+            return progress(actionInstruction(action), action)
+        }
+        if (eyesOpen) return completeCurrentAction()
+        return progress("Final step • Open your eyes", action)
+    }
+
+    private fun updateLegacyDirection(
+        frame: FaceFrameResult,
+        action: LivenessAction
+    ): LivenessProgress {
+        val matches = when (action) {
+            // The preview is mirrored, so these signs follow the user's screen direction.
+            LivenessAction.LEFT -> frame.yaw >= CIRCLE_YAW_DEGREES
+            LivenessAction.RIGHT -> frame.yaw <= -CIRCLE_YAW_DEGREES
+            LivenessAction.UP -> frame.pitch >= CIRCLE_PITCH_DEGREES
+            LivenessAction.DOWN -> frame.pitch <= -CIRCLE_PITCH_DEGREES
+            LivenessAction.CIRCLE, LivenessAction.BLINK -> false
+        }
+        stableFrames = if (matches) stableFrames + 1 else 0
+        if (stableFrames >= REQUIRED_STABLE_FRAMES) return completeCurrentAction()
+        return progress(actionInstruction(action), action)
+    }
 
     private fun completeCurrentAction(): LivenessProgress {
         val completed = actions[currentIndex]
@@ -137,18 +187,31 @@ class LivenessDetector {
         stableFrames = 0
         neutralFrames = 0
         blinkClosedDetected = false
+        circleStage = 0
+        circleStageStartedAtMs = 0L
+        circleProgressValue = 0f
         needsNeutral = currentIndex < actions.size
         return if (currentIndex >= actions.size) {
-            progress("✓ Liveness complete • Hold still")
+            progress("✓ Liveness complete • Capturing")
+        } else if (completed == LivenessAction.CIRCLE) {
+            progress("✓ Circle complete • Face forward, then blink")
         } else {
             progress("✓ ${completed.wireName.replaceFirstChar { it.uppercase() }} done • Face forward")
         }
     }
 
-    private fun resetCurrentSignal() {
+    /** Preserve completed circle checkpoints across brief tracking misses. */
+    private fun pauseCurrentSignal() {
         stableFrames = 0
         neutralFrames = 0
         blinkClosedDetected = false
+    }
+
+    private fun resetCurrentSignal() {
+        pauseCurrentSignal()
+        circleStage = 0
+        circleStageStartedAtMs = 0L
+        circleProgressValue = 0f
         needsNeutral = true
     }
 
@@ -157,14 +220,66 @@ class LivenessDetector {
         resetCurrentSignal()
     }
 
-    private fun actionInstruction(action: LivenessAction): String =
-        "Step ${currentIndex + 1}/${actions.size} • ${action.instruction}"
+    private fun circleInstruction(): String = when (circleStage) {
+        0 -> "Keep your face centered • Gently look up"
+        1 -> "Follow the dot clockwise • Gently look right"
+        2 -> "Follow the dot clockwise • Gently look down"
+        3 -> "Follow the dot clockwise • Gently look left"
+        4 -> "Almost done • Gently look up"
+        else -> "Circle complete • Look straight at the camera"
+    }
 
-    private fun progress(instruction: String, cueAction: LivenessAction? = null) = LivenessProgress(
+    private fun circleProgress(frame: FaceFrameResult): Float {
+        fun fraction(value: Float, threshold: Float) = (value / threshold).coerceIn(0f, 1f)
+        return when (circleStage) {
+            // Reaching the initial top checkpoint positions the user at the
+            // beginning of the ring; filling begins as they move clockwise.
+            0 -> 0f
+            1 -> 0.25f * fraction(-frame.yaw, CIRCLE_YAW_DEGREES)
+            2 -> 0.25f + 0.25f * fraction(-frame.pitch, CIRCLE_PITCH_DEGREES)
+            3 -> 0.50f + 0.25f * fraction(frame.yaw, CIRCLE_YAW_DEGREES)
+            4 -> 0.75f + 0.25f * fraction(frame.pitch, CIRCLE_PITCH_DEGREES)
+            else -> 1f
+        }
+    }
+
+    private fun completedStageProgress(stage: Int): Float = when (stage) {
+        0, 1 -> 0f
+        2 -> 0.25f
+        3 -> 0.50f
+        4 -> 0.75f
+        else -> 1f
+    }
+
+    private fun actionInstruction(action: LivenessAction): String = when (action) {
+        LivenessAction.CIRCLE -> circleInstruction()
+        LivenessAction.BLINK -> "Final step • ${action.instruction}"
+        else -> "Step ${currentIndex + 1}/${actions.size} • ${action.instruction}"
+    }
+
+    private fun progress(
+        instruction: String,
+        cueAction: LivenessAction? = null,
+        circleProgress: Float = circleProgressValue
+    ) = LivenessProgress(
         currentAction = actions.getOrNull(currentIndex),
         completedActions = actions.take(currentIndex),
         isComplete = currentIndex >= actions.size,
         instruction = instruction,
-        cueAction = cueAction
+        cueAction = cueAction,
+        circleStage = circleStage,
+        circleProgress = circleProgress.coerceIn(0f, 1f)
     )
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000L
+
+    private companion object {
+        val DEFAULT_ACTIONS = listOf(LivenessAction.CIRCLE, LivenessAction.BLINK)
+        const val REQUIRED_STABLE_FRAMES = 1
+        const val MIN_CIRCLE_STAGE_MS = 250L
+        const val CIRCLE_YAW_DEGREES = 10f
+        const val CIRCLE_PITCH_DEGREES = 8f
+        const val NEUTRAL_DEGREES = 14f
+        const val LAST_CIRCLE_STAGE = 5
+    }
 }

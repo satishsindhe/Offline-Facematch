@@ -12,23 +12,16 @@ import android.view.View
 /** Transparent face-position and active-liveness guidance drawn over CameraX. */
 class FaceOverlayView(context: Context) : View(context) {
     @Volatile private var frame = FaceFrameResult(null, null, 1, 1)
-    @Volatile private var instruction = "Center your face inside the guide"
+    @Volatile private var instruction = "Keep your face centered"
     @Volatile private var livenessComplete = false
     @Volatile private var cueAction: LivenessAction? = null
+    @Volatile private var currentAction: LivenessAction? = null
+    @Volatile private var circleStage = 0
+    @Volatile private var circleProgress = 0f
+    @Volatile private var circleCompleted = false
 
     private val density = resources.displayMetrics.density
     private val scaledDensity = resources.displayMetrics.scaledDensity
-    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2f * density
-        pathEffect = DashPathEffect(floatArrayOf(12f * density, 6f * density), 0f)
-    }
-    private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 4f * density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 16f * scaledDensity
         textAlign = Paint.Align.CENTER
@@ -56,6 +49,22 @@ class FaceOverlayView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val circleTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#BFFBBF24")
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * density
+        pathEffect = DashPathEffect(floatArrayOf(8f * density, 7f * density), 0f)
+    }
+    private val circleTargetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FBBF24")
+        style = Paint.Style.FILL
+    }
+    private val circleProgressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#4ADE80")
+        style = Paint.Style.STROKE
+        strokeWidth = 7f * density
+        strokeCap = Paint.Cap.ROUND
+    }
     private val alertPanelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#E6B91C1C")
         style = Paint.Style.FILL
@@ -73,14 +82,22 @@ class FaceOverlayView(context: Context) : View(context) {
         instruction = progress.instruction
         livenessComplete = progress.isComplete
         cueAction = progress.cueAction
+        currentAction = progress.currentAction
+        circleStage = progress.circleStage
+        circleProgress = progress.circleProgress
+        circleCompleted = progress.completedActions.contains(LivenessAction.CIRCLE)
         postInvalidate()
     }
 
     fun reset() {
         frame = FaceFrameResult(null, null, 1, 1)
-        instruction = "Center your face inside the guide"
+        instruction = "Keep your face centered"
         livenessComplete = false
         cueAction = null
+        currentAction = null
+        circleStage = 0
+        circleProgress = 0f
+        circleCompleted = false
         postInvalidate()
     }
 
@@ -91,15 +108,21 @@ class FaceOverlayView(context: Context) : View(context) {
         if (viewWidth <= 0f || viewHeight <= 0f) return
 
         canvas.drawRect(0f, 0f, viewWidth, viewHeight, scrimPaint)
-        val guideWidth = viewWidth * 0.72f
-        val guideHeight = minOf(guideWidth * 1.20f, viewHeight * 0.68f)
+        // Use the largest circle that fits this camera view while preserving
+        // room below it for the instruction panel. This scales naturally from
+        // compact phones to large screens instead of imposing a small frame.
+        val circleDiameter = minOf(
+            viewWidth - 32f * density,
+            viewHeight - 88f * density
+        ).coerceAtLeast(0f)
+        if (circleDiameter <= 0f) return
         val centerX = viewWidth / 2f
-        val centerY = viewHeight * 0.43f
+        val centerY = 12f * density + circleDiameter / 2f
         val guide = RectF(
-            centerX - guideWidth / 2f,
-            centerY - guideHeight / 2f,
-            centerX + guideWidth / 2f,
-            centerY + guideHeight / 2f
+            centerX - circleDiameter / 2f,
+            centerY - circleDiameter / 2f,
+            centerX + circleDiameter / 2f,
+            centerY + circleDiameter / 2f
         )
 
         val color = when {
@@ -109,11 +132,13 @@ class FaceOverlayView(context: Context) : View(context) {
             !frame.isPositioned -> Color.parseColor("#F59E0B")
             else -> Color.parseColor("#22C55E")
         }
-        guidePaint.color = color
-        cornerPaint.color = color
-        canvas.drawRoundRect(guide, 20f * density, 20f * density, guidePaint)
-        drawCornerBrackets(canvas, guide, 24f * density)
         if (frame.hasMultipleFaces) drawMultipleFacesAlert(canvas, guide)
+        if (currentAction == LivenessAction.CIRCLE && cueAction != LivenessAction.CIRCLE) {
+            drawCircleRing(canvas, guide, circleProgress)
+        }
+        if (circleCompleted && cueAction != LivenessAction.CIRCLE) {
+            drawCircleRing(canvas, guide, 1f)
+        }
         cueAction?.let { drawActionCue(canvas, guide, it) }
         drawInstructionPanel(canvas, guide, color)
     }
@@ -139,18 +164,63 @@ class FaceOverlayView(context: Context) : View(context) {
     }
 
     private fun drawActionCue(canvas: Canvas, guide: RectF, action: LivenessAction) {
+        if (action == LivenessAction.CIRCLE) {
+            drawCircleCue(canvas, guide)
+            return
+        }
         val centerX = guide.centerX()
         val centerY = guide.top + 48f * density
         val radius = 31f * density
         canvas.drawCircle(centerX, centerY, radius, cueBackgroundPaint)
 
         when (action) {
+            LivenessAction.CIRCLE -> Unit
             LivenessAction.LEFT -> drawArrow(canvas, centerX, centerY, -1f, 0f)
             LivenessAction.RIGHT -> drawArrow(canvas, centerX, centerY, 1f, 0f)
             LivenessAction.UP -> drawArrow(canvas, centerX, centerY, 0f, -1f)
             LivenessAction.DOWN -> drawArrow(canvas, centerX, centerY, 0f, 1f)
             LivenessAction.BLINK -> drawBlinkCue(canvas, centerX, centerY)
         }
+    }
+
+    private fun drawCircleCue(canvas: Canvas, guide: RectF) {
+        drawCircleRing(canvas, guide, circleProgress)
+        val radius = minOf(guide.width(), guide.height()) / 2f
+        val targetRadius = radius * 0.78f
+        val centerX = guide.centerX()
+        val centerY = guide.centerY()
+
+        // Clockwise checkpoints: top, right, bottom, left, top, then center.
+        val target = when (circleStage) {
+            0, 4 -> Pair(centerX, centerY - targetRadius)
+            1 -> Pair(centerX + targetRadius, centerY)
+            2 -> Pair(centerX, centerY + targetRadius)
+            3 -> Pair(centerX - targetRadius, centerY)
+            else -> Pair(centerX, centerY)
+        }
+        canvas.drawCircle(target.first, target.second, 10f * density, cueBackgroundPaint)
+        canvas.drawCircle(target.first, target.second, 6f * density, circleTargetPaint)
+    }
+
+    private fun drawCircleRing(canvas: Canvas, guide: RectF, progress: Float) {
+        val radius = minOf(guide.width(), guide.height()) / 2f
+        val centerX = guide.centerX()
+        val centerY = guide.centerY()
+        canvas.drawCircle(centerX, centerY, radius, circleTrackPaint)
+        if (progress <= 0f) return
+        val ring = RectF(
+            centerX - radius,
+            centerY - radius,
+            centerX + radius,
+            centerY + radius
+        )
+        canvas.drawArc(
+            ring,
+            -90f,
+            360f * progress.coerceIn(0f, 1f),
+            false,
+            circleProgressPaint
+        )
     }
 
     private fun drawArrow(canvas: Canvas, centerX: Float, centerY: Float, dx: Float, dy: Float) {
@@ -227,15 +297,4 @@ class FaceOverlayView(context: Context) : View(context) {
         }
     }
 
-    private fun drawCornerBrackets(canvas: Canvas, rect: RectF, arm: Float) {
-        val p = cornerPaint
-        canvas.drawLine(rect.left, rect.top + arm, rect.left, rect.top, p)
-        canvas.drawLine(rect.left, rect.top, rect.left + arm, rect.top, p)
-        canvas.drawLine(rect.right - arm, rect.top, rect.right, rect.top, p)
-        canvas.drawLine(rect.right, rect.top, rect.right, rect.top + arm, p)
-        canvas.drawLine(rect.left, rect.bottom - arm, rect.left, rect.bottom, p)
-        canvas.drawLine(rect.left, rect.bottom, rect.left + arm, rect.bottom, p)
-        canvas.drawLine(rect.right - arm, rect.bottom, rect.right, rect.bottom, p)
-        canvas.drawLine(rect.right, rect.bottom, rect.right, rect.bottom - arm, p)
-    }
 }

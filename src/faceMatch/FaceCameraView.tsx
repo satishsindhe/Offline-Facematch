@@ -38,13 +38,7 @@ export type FaceCameraProps = ViewProps & {
 
 const COMPONENT_NAME = 'FaceCameraView';
 const NativeFaceCameraView = requireNativeComponent<FaceCameraProps>(COMPONENT_NAME);
-const DEFAULT_ACTIONS: LivenessAction[] = [
-  'left',
-  'right',
-  'up',
-  'down',
-  'blink',
-];
+const DEFAULT_ACTIONS: LivenessAction[] = ['circle', 'blink'];
 
 export const FaceCamera = forwardRef<FaceCameraHandle, FaceCameraProps>(
   function FaceCamera(props, forwardedRef) {

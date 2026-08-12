@@ -1,4 +1,10 @@
-export type LivenessAction = 'left' | 'right' | 'up' | 'down' | 'blink';
+export type LivenessAction =
+  | 'circle'
+  | 'left'
+  | 'right'
+  | 'up'
+  | 'down'
+  | 'blink';
 
 export type MatchStatus = 'match' | 'possible_match' | 'no_match';
 

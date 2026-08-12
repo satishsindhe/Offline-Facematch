@@ -141,6 +141,33 @@ function App(): React.JSX.Element {
     }
   };
 
+  const compareCapturedSelfie = async (capturedUri: string) => {
+    if (!referenceUri) {
+      // Keep the capture so the existing manual verification flow still works
+      // when a reference image has not been selected yet.
+      setSelfieUri(capturedUri);
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    setResult(undefined);
+    try {
+      const matchResult = await FaceMatch.compareFaces(
+        referenceUri,
+        capturedUri,
+      );
+      setResult(matchResult);
+      await FaceMatch.discardCapture(capturedUri).catch(() => false);
+      setSelfieUri(undefined);
+    } catch (reason) {
+      // Retain the captured image so the user can retry verification.
+      setSelfieUri(capturedUri);
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="light-content" backgroundColor="#123524" />
@@ -193,15 +220,17 @@ function App(): React.JSX.Element {
                     setLiveness(event.nativeEvent);
                   }
                 }}
-                onCapture={event => {
+                onCapture={async event => {
                   if (cameraSessionId !== activeCameraSessionRef.current) {
                     return;
                   }
-                  setSelfieUri(event.nativeEvent.uri);
+                  const capturedUri = event.nativeEvent.uri;
+                  setSelfieUri(capturedUri);
                   setResult(undefined);
                   setCameraVisible(false);
                   setPendingCameraStart(false);
                   setCameraStarted(false);
+                  await compareCapturedSelfie(capturedUri);
                 }}
                 onCameraState={event => {
                   if (cameraSessionId !== activeCameraSessionRef.current) {
@@ -234,7 +263,7 @@ function App(): React.JSX.Element {
             <>
               <Text style={styles.guidance}>{liveness.instruction}</Text>
               <Text style={styles.progressText}>
-                {liveness.completedActions.length}/5 actions complete
+                {liveness.completedActions.length}/2 liveness steps complete
               </Text>
             </>
           ) : null}
