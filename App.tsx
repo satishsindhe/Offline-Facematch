@@ -15,15 +15,8 @@ import {
   FaceCamera,
   FaceMatch,
   type FaceCameraHandle,
-  type LivenessState,
   type MatchResult,
 } from './src/faceMatch';
-
-const initialLiveness: LivenessState = {
-  completedActions: [],
-  instruction: 'Start the camera to begin active liveness',
-  isComplete: false,
-};
 
 function App(): React.JSX.Element {
   const cameraRef = useRef<FaceCameraHandle>(null);
@@ -35,7 +28,6 @@ function App(): React.JSX.Element {
   const [cameraSessionId, setCameraSessionId] = useState(0);
   const [referenceUri, setReferenceUri] = useState<string>();
   const [selfieUri, setSelfieUri] = useState<string>();
-  const [liveness, setLiveness] = useState(initialLiveness);
   const [result, setResult] = useState<MatchResult>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -102,7 +94,6 @@ function App(): React.JSX.Element {
     }
     setSelfieUri(undefined);
     setResult(undefined);
-    setLiveness(initialLiveness);
     // A terminal anti-spoof error disposes the previous native camera view.
     // Always mount a fresh view so a stopped CameraX executor/session cannot
     // be reused by the next attempt.
@@ -119,7 +110,6 @@ function App(): React.JSX.Element {
     cameraRef.current?.stopCamera();
     setCameraVisible(false);
     setCameraStarted(false);
-    setLiveness(initialLiveness);
   };
 
   const compare = async () => {
@@ -215,11 +205,6 @@ function App(): React.JSX.Element {
                 style={styles.camera}
                 requireLiveness
                 autoCaptureOnLiveness
-                onLiveness={event => {
-                  if (cameraSessionId === activeCameraSessionRef.current) {
-                    setLiveness(event.nativeEvent);
-                  }
-                }}
                 onCapture={async event => {
                   if (cameraSessionId !== activeCameraSessionRef.current) {
                     return;
@@ -253,19 +238,10 @@ function App(): React.JSX.Element {
                   setPendingCameraStart(false);
                   setCameraVisible(false);
                   setCameraStarted(false);
-                  setLiveness(initialLiveness);
                   setError(event.nativeEvent.message);
                 }}
               />
             </View>
-          ) : null}
-          {cameraStarted && !result ? (
-            <>
-              <Text style={styles.guidance}>{liveness.instruction}</Text>
-              <Text style={styles.progressText}>
-                {liveness.completedActions.length}/2 liveness steps complete
-              </Text>
-            </>
           ) : null}
           {result ? (
             <Pressable style={styles.startAgainButton} onPress={startCamera}>
@@ -347,8 +323,6 @@ const styles = StyleSheet.create({
   cameraFrame: {height: 390, overflow: 'hidden', borderRadius: 12, backgroundColor: '#111111'},
   cameraFrameHidden: {height: 0, borderRadius: 0},
   camera: {flex: 1},
-  guidance: {color: '#102A1D', backgroundColor: '#E4F4E9', fontSize: 16, fontWeight: '800', textAlign: 'center', marginTop: 12, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 8},
-  progressText: {color: '#40554A', fontSize: 13, fontWeight: '600', textAlign: 'center', marginTop: 6},
   buttonRow: {flexDirection: 'row', gap: 10, marginTop: 14},
   primaryButton: {flex: 1, backgroundColor: '#1E5A38', borderRadius: 9, paddingVertical: 13, alignItems: 'center'},
   stopButton: {flex: 1, backgroundColor: '#B42318', borderRadius: 9, paddingVertical: 13, alignItems: 'center'},

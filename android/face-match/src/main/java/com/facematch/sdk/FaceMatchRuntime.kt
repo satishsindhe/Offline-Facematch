@@ -35,12 +35,25 @@ class FaceMatchEngine(context: Context) {
         extractDetectedFace(bitmap, faces)
     }
 
+    /** Ignore tiny/incomplete high-resolution false positives after live analysis. */
+    private fun significantLiveFaces(detected: List<DetectedFace>): List<DetectedFace> {
+        val primary = detected.firstOrNull() ?: return emptyList()
+        return buildList {
+            add(primary)
+            detected.drop(1).filterTo(this) { candidate ->
+                candidate.hasFullSet &&
+                    candidate.bboxArea >= primary.bboxArea * MIN_SECONDARY_FACE_AREA_RATIO &&
+                    candidate.minSide >= primary.minSide * MIN_SECONDARY_FACE_SIDE_RATIO
+            }
+        }
+    }
+
     /** Fail-closed extraction path for live selfies and face comparison. */
     suspend fun extractLive(
         bitmap: Bitmap,
         threshold: Float = AntiSpoofHelper.DEFAULT_THRESHOLD
     ): FaceExtraction = inferenceMutex.withLock {
-        val faces = detector.detectFaces(bitmap)
+        val faces = significantLiveFaces(detector.detectFaces(bitmap))
         if (faces.isEmpty()) {
             throw FaceMatchException("E_NO_FACE", "No face detected in the image")
         }
@@ -93,6 +106,11 @@ class FaceMatchEngine(context: Context) {
         val referenceEmbedding = extract(reference).embedding
         val selfieEmbedding = extractLive(selfie, antiSpoofThreshold).embedding
         return FaceMatcherHelper.compare(referenceEmbedding, selfieEmbedding)
+    }
+
+    private companion object {
+        const val MIN_SECONDARY_FACE_AREA_RATIO = 0.18f
+        const val MIN_SECONDARY_FACE_SIDE_RATIO = 0.35f
     }
 }
 

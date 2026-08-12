@@ -198,10 +198,10 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
             return
         }
         when (lastAntiSpoofStatus) {
-            AntiSpoofStatus.SPOOF -> {
-                emitError("E_ANTI_SPOOF", "Passive anti-spoofing rejected the detected face")
-                return
-            }
+            // A preview-frame score may fluctuate during the blink itself.
+            // Always take the photo after a valid blink and let extractLive()
+            // perform the definitive anti-spoof check on that exact image.
+            AntiSpoofStatus.SPOOF -> Unit
             AntiSpoofStatus.ERROR -> {
                 emitError("E_ANTI_SPOOF_MODEL", "Passive anti-spoofing is unavailable")
                 return
@@ -304,15 +304,11 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
         frame.antiSpoof?.let { antiSpoof ->
             val errorSignature = "${antiSpoof.status}|${antiSpoof.errorMessage.orEmpty()}"
             when (antiSpoof.status) {
-                AntiSpoofStatus.REAL -> lastAntiSpoofErrorSignature = ""
-                AntiSpoofStatus.SPOOF -> if (errorSignature != lastAntiSpoofErrorSignature) {
-                    lastAntiSpoofErrorSignature = errorSignature
-                    emitError(
-                        "E_ANTI_SPOOF",
-                        "Spoof detected (real score ${antiSpoof.realScore}, " +
-                            "threshold ${antiSpoof.threshold})"
-                    )
-                }
+                AntiSpoofStatus.REAL -> Unit
+                // Motion and lighting can make individual analysis frames
+                // fluctuate. Liveness pauses through its one guidance message;
+                // the exact captured image remains fail-closed below.
+                AntiSpoofStatus.SPOOF -> Unit
                 AntiSpoofStatus.ERROR -> if (errorSignature != lastAntiSpoofErrorSignature) {
                     lastAntiSpoofErrorSignature = errorSignature
                     emitError(
