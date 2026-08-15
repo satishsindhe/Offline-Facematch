@@ -75,13 +75,19 @@ class FaceFrameAnalyzer(
 
         detector.process(InputImage.fromBitmap(bitmap, 0))
             .addOnSuccessListener { faces ->
-                val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-                val frame = face?.toFrameResult(imageWidth, imageHeight, faces.size)
+                val significantFaces = FaceCandidateFilter.significant(
+                    faces,
+                    bounds = { RectF(it.boundingBox) },
+                    hasFullLandmarks = { it.hasRequiredLandmarks() }
+                )
+                val face = significantFaces.firstOrNull()
+                val faceCount = significantFaces.size
+                val frame = face?.toFrameResult(imageWidth, imageHeight, faceCount)
                     ?: FaceFrameResult(null, null, imageWidth, imageHeight)
                 // Passive anti-spoofing is deliberately evaluated after ML Kit
                 // face detection and before the active-liveness state machine.
                 // More than one face fails closed before any identity inference.
-                onResult(if (face == null || faces.size != 1) frame else frame.copy(
+                onResult(if (face == null || faceCount != 1) frame else frame.copy(
                     antiSpoof = classifyAntiSpoof(
                         bitmap,
                         RectF(face.boundingBox),
@@ -107,6 +113,13 @@ class FaceFrameAnalyzer(
     fun setAntiSpoofThreshold(value: Float) {
         antiSpoofThreshold = AntiSpoofHelper.sanitizeThreshold(value)
     }
+
+    private fun Face.hasRequiredLandmarks(): Boolean =
+        getLandmark(FaceLandmark.LEFT_EYE) != null &&
+            getLandmark(FaceLandmark.RIGHT_EYE) != null &&
+            getLandmark(FaceLandmark.NOSE_BASE) != null &&
+            getLandmark(FaceLandmark.MOUTH_LEFT) != null &&
+            getLandmark(FaceLandmark.MOUTH_RIGHT) != null
 
     private fun Face.toFrameResult(
         imageWidth: Int,

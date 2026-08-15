@@ -27,33 +27,28 @@ class FaceMatchEngine(context: Context) {
     ): AntiSpoofResult = antiSpoof.classify(bitmap, faceBounds, threshold)
 
     suspend fun detect(bitmap: Bitmap): List<DetectedFace> = inferenceMutex.withLock {
-        detector.detectFaces(bitmap)
+        significantFaces(detector.detectFaces(bitmap))
     }
 
     suspend fun extract(bitmap: Bitmap): FaceExtraction = inferenceMutex.withLock {
-        val faces = detector.detectFaces(bitmap)
+        val faces = significantFaces(detector.detectFaces(bitmap))
         extractDetectedFace(bitmap, faces)
     }
 
-    /** Ignore tiny/incomplete high-resolution false positives after live analysis. */
-    private fun significantLiveFaces(detected: List<DetectedFace>): List<DetectedFace> {
-        val primary = detected.firstOrNull() ?: return emptyList()
-        return buildList {
-            add(primary)
-            detected.drop(1).filterTo(this) { candidate ->
-                candidate.hasFullSet &&
-                    candidate.bboxArea >= primary.bboxArea * MIN_SECONDARY_FACE_AREA_RATIO &&
-                    candidate.minSide >= primary.minSide * MIN_SECONDARY_FACE_SIDE_RATIO
-            }
-        }
-    }
+    /** Apply the same face-selection policy to uploads and camera captures. */
+    private fun significantFaces(detected: List<DetectedFace>): List<DetectedFace> =
+        FaceCandidateFilter.significant(
+            detected,
+            bounds = DetectedFace::boundingBox,
+            hasFullLandmarks = DetectedFace::hasFullSet
+        )
 
     /** Fail-closed extraction path for live selfies and face comparison. */
     suspend fun extractLive(
         bitmap: Bitmap,
         threshold: Float = AntiSpoofHelper.DEFAULT_THRESHOLD
     ): FaceExtraction = inferenceMutex.withLock {
-        val faces = significantLiveFaces(detector.detectFaces(bitmap))
+        val faces = significantFaces(detector.detectFaces(bitmap))
         if (faces.isEmpty()) {
             throw FaceMatchException("E_NO_FACE", "No face detected in the image")
         }
@@ -68,8 +63,7 @@ class FaceMatchEngine(context: Context) {
             AntiSpoofStatus.REAL -> Unit
             AntiSpoofStatus.SPOOF -> throw FaceMatchException(
                 "E_ANTI_SPOOF",
-                "Passive anti-spoofing rejected the selfie " +
-                    "(real score ${passiveResult.realScore}, threshold ${passiveResult.threshold})"
+                "We could not confirm a live face. Please try again in clear, even lighting."
             )
             AntiSpoofStatus.ERROR -> throw FaceMatchException(
                 "E_ANTI_SPOOF_MODEL",
@@ -82,6 +76,12 @@ class FaceMatchEngine(context: Context) {
     private fun extractDetectedFace(bitmap: Bitmap, faces: List<DetectedFace>): FaceExtraction {
         if (faces.isEmpty()) {
             throw FaceMatchException("E_NO_FACE", "No face detected in the image")
+        }
+        if (faces.size > 1) {
+            throw FaceMatchException(
+                "E_MULTIPLE_FACES",
+                "Multiple faces detected. Choose an image containing one person."
+            )
         }
         val (cropped, landmarks) = FaceAlignmentHelper.cropFaceRegion(bitmap, faces.first())
         val aligned = try {
@@ -108,10 +108,6 @@ class FaceMatchEngine(context: Context) {
         return FaceMatcherHelper.compare(referenceEmbedding, selfieEmbedding)
     }
 
-    private companion object {
-        const val MIN_SECONDARY_FACE_AREA_RATIO = 0.18f
-        const val MIN_SECONDARY_FACE_SIDE_RATIO = 0.35f
-    }
 }
 
 object FaceMatchRuntime {

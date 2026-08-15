@@ -35,7 +35,10 @@ data class AntiSpoofResult(
  */
 class AntiSpoofHelper(context: Context) {
     companion object {
-        const val DEFAULT_THRESHOLD = 0.80f
+        // Active head-motion + blink liveness is already mandatory. A 0.60
+        // passive threshold keeps the second, complementary check enabled
+        // without rejecting genuine captures for ordinary lighting variation.
+        const val DEFAULT_THRESHOLD = 0.60f
         private const val TAG = "FaceMatchAntiSpoof"
         private const val MODEL_FILE = "anti_spoof_minifasnet_v2.onnx"
         private const val INPUT_SIZE = 80

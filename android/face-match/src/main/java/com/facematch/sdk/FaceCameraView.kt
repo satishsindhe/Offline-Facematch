@@ -214,8 +214,11 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
             object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
                     val bitmap = try {
-                        val upright = BitmapUtils.rotateDegrees(image.toBitmap(), image.imageInfo.rotationDegrees)
-                        BitmapUtils.mirrorHorizontal(upright)
+                        // Keep the saved/inference image in the camera sensor's
+                        // natural orientation. CameraFrameView mirrors only the
+                        // on-screen preview; mirroring the captured pixels made
+                        // them less comparable with ordinary reference photos.
+                        BitmapUtils.rotateDegrees(image.toBitmap(), image.imageInfo.rotationDegrees)
                     } catch (error: Throwable) {
                         captureInProgress = false
                         emitError("E_CAPTURE", error.message ?: "Unable to read captured image")

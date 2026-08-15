@@ -27,7 +27,9 @@ function App(): React.JSX.Element {
   const [cameraStarted, setCameraStarted] = useState(false);
   const [cameraSessionId, setCameraSessionId] = useState(0);
   const [referenceUri, setReferenceUri] = useState<string>();
+  const [referenceEmbedding, setReferenceEmbedding] = useState<number[]>();
   const [selfieUri, setSelfieUri] = useState<string>();
+  const [selfieEmbedding, setSelfieEmbedding] = useState<number[]>();
   const [result, setResult] = useState<MatchResult>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -59,13 +61,27 @@ function App(): React.JSX.Element {
       return;
     }
     if (target === 'reference') {
-      setReferenceUri(uri);
+      setBusy(true);
+      try {
+        const extraction = await FaceMatch.generateEmbedding(uri);
+        if (extraction.faceCount !== 1) {
+          throw new Error('Choose a reference photo containing one clear face.');
+        }
+        setReferenceUri(uri);
+        setReferenceEmbedding(extraction.embedding);
+      } catch (reason) {
+        setError(errorMessage(reason));
+        return;
+      } finally {
+        setBusy(false);
+      }
     } else {
       if (selfieUri) {
         await FaceMatch.discardCapture(selfieUri).catch(() => false);
       }
       stopCamera();
       setSelfieUri(uri);
+      setSelfieEmbedding(undefined);
     }
     setResult(undefined);
   };
@@ -93,6 +109,7 @@ function App(): React.JSX.Element {
       await FaceMatch.discardCapture(selfieUri).catch(() => false);
     }
     setSelfieUri(undefined);
+    setSelfieEmbedding(undefined);
     setResult(undefined);
     // A terminal anti-spoof error disposes the previous native camera view.
     // Always mount a fresh view so a stopped CameraX executor/session cannot
@@ -120,10 +137,17 @@ function App(): React.JSX.Element {
     setError(undefined);
     setResult(undefined);
     try {
-      const matchResult = await FaceMatch.compareFaces(referenceUri, selfieUri);
+      const matchResult =
+        referenceEmbedding && selfieEmbedding
+          ? await FaceMatch.compareEmbeddings(
+              referenceEmbedding,
+              selfieEmbedding,
+            )
+          : await FaceMatch.compareFaces(referenceUri, selfieUri);
       setResult(matchResult);
       await FaceMatch.discardCapture(selfieUri).catch(() => false);
       setSelfieUri(undefined);
+      setSelfieEmbedding(undefined);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -131,7 +155,10 @@ function App(): React.JSX.Element {
     }
   };
 
-  const compareCapturedSelfie = async (capturedUri: string) => {
+  const compareCapturedSelfie = async (
+    capturedUri: string,
+    capturedEmbedding: number[],
+  ) => {
     if (!referenceUri) {
       // Keep the capture so the existing manual verification flow still works
       // when a reference image has not been selected yet.
@@ -142,16 +169,24 @@ function App(): React.JSX.Element {
     setError(undefined);
     setResult(undefined);
     try {
-      const matchResult = await FaceMatch.compareFaces(
-        referenceUri,
-        capturedUri,
+      const currentReferenceEmbedding =
+        referenceEmbedding ??
+        (await FaceMatch.generateEmbedding(referenceUri)).embedding;
+      if (!referenceEmbedding) {
+        setReferenceEmbedding(currentReferenceEmbedding);
+      }
+      const matchResult = await FaceMatch.compareEmbeddings(
+        currentReferenceEmbedding,
+        capturedEmbedding,
       );
       setResult(matchResult);
       await FaceMatch.discardCapture(capturedUri).catch(() => false);
       setSelfieUri(undefined);
+      setSelfieEmbedding(undefined);
     } catch (reason) {
       // Retain the captured image so the user can retry verification.
       setSelfieUri(capturedUri);
+      setSelfieEmbedding(capturedEmbedding);
       setError(errorMessage(reason));
     } finally {
       setBusy(false);
@@ -210,12 +245,17 @@ function App(): React.JSX.Element {
                     return;
                   }
                   const capturedUri = event.nativeEvent.uri;
+                  const capturedEmbedding = event.nativeEvent.embedding;
                   setSelfieUri(capturedUri);
+                  setSelfieEmbedding(capturedEmbedding);
                   setResult(undefined);
                   setCameraVisible(false);
                   setPendingCameraStart(false);
                   setCameraStarted(false);
-                  await compareCapturedSelfie(capturedUri);
+                  await compareCapturedSelfie(
+                    capturedUri,
+                    capturedEmbedding,
+                  );
                 }}
                 onCameraState={event => {
                   if (cameraSessionId !== activeCameraSessionRef.current) {
