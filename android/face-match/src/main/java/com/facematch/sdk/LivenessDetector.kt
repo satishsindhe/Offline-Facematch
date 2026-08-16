@@ -118,7 +118,7 @@ class LivenessDetector {
 
         return when (val action = actions[currentIndex]) {
             LivenessAction.CIRCLE -> updateCircle(frame, neutral)
-            LivenessAction.BLINK -> updateBlink(eyesOpen, eyesClosed, action)
+            LivenessAction.BLINK -> updateBlink(eyesOpen, eyesClosed, neutral, action)
             else -> updateLegacyDirection(frame, action)
         }
     }
@@ -153,17 +153,28 @@ class LivenessDetector {
     private fun updateBlink(
         eyesOpen: Boolean,
         eyesClosed: Boolean,
+        neutral: Boolean,
         action: LivenessAction
     ): LivenessProgress {
         if (!blinkClosedDetected) {
-                if (eyesClosed) {
-                    blinkClosedDetected = true
-                    return progress("Open your eyes", action)
+            if (eyesClosed) {
+                blinkClosedDetected = true
+                stableFrames = 0
+                return progress("Open your eyes and look straight", action)
             }
             return progress(actionInstruction(action), action)
         }
-        if (eyesOpen) return completeCurrentAction()
-        return progress("Open your eyes", action)
+
+        // Do not capture on the first reopened-eye frame. Landmark locations
+        // fluctuate during a blink and a single frame can still contain motion
+        // blur or a turned head. Waiting for a few neutral, open-eye frames
+        // makes the high-resolution identity crop substantially more repeatable.
+        stableFrames = if (eyesOpen && neutral) stableFrames + 1 else 0
+        if (stableFrames >= FINAL_CAPTURE_STABLE_FRAMES) return completeCurrentAction()
+        return progress(
+            if (eyesOpen) "Hold still and look straight" else "Open your eyes and look straight",
+            action
+        )
     }
 
     private fun updateLegacyDirection(
@@ -285,6 +296,7 @@ class LivenessDetector {
         const val EYE_OPEN_THRESHOLD = 0.50f
         const val EYE_CLOSED_MAXIMUM = 0.62f
         const val EYE_CLOSED_AVERAGE = 0.48f
+        const val FINAL_CAPTURE_STABLE_FRAMES = 3
         const val LAST_CIRCLE_STAGE = 5
     }
 }

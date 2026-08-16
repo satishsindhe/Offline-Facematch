@@ -27,13 +27,30 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.sqrt
 
 @Suppress("DEPRECATION")
 class FaceCameraView(private val reactContext: ThemedReactContext) :
     FrameLayout(reactContext), LifecycleEventListener {
+
+    private companion object {
+        // Averaging a short burst reduces capture-to-capture variation from
+        // sensor noise, expression changes and small landmark shifts.
+        const val IDENTITY_CAPTURE_BURST_SIZE = 3
+    }
+
+    private data class CaptureBurstState(
+        var sampleCount: Int = 0,
+        var embeddingSum: FloatArray? = null,
+        var captureFile: File? = null,
+        var width: Int = 0,
+        var height: Int = 0,
+        var faceCount: Int = 0
+    )
 
     private val previewView = PreviewView(reactContext).apply {
         // TextureView composes reliably inside React Native views, including
@@ -60,6 +77,8 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
     private var imageCapture: ImageCapture? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var requestedStart = false
+    private var cameraStartPending = false
+    private var cameraStartGeneration = 0L
     private var cameraStarted = false
     private var requireLiveness = true
     private var autoCaptureOnLiveness = false
@@ -99,7 +118,12 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
 
     fun startCamera() {
         requestedStart = true
-        if (cameraStarted) return
+        // ProcessCameraProvider is obtained asynchronously. React may request a
+        // start from both the autoStart prop and the imperative command (or a
+        // lifecycle resume) before that future completes. Without a pending
+        // guard, every callback binds another Preview/Capture/Analysis trio and
+        // CameraX rejects the second trio as an unsupported surface combination.
+        if (cameraStarted || cameraStartPending) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             emitError("E_CAMERA_PERMISSION", "Camera permission has not been granted")
             return
@@ -110,8 +134,16 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
             return
         }
 
+        cameraStartPending = true
+        val startGeneration = ++cameraStartGeneration
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            // A stop/pause/dispose invalidates callbacks that were queued while
+            // the provider was loading. A later start gets its own generation.
+            if (startGeneration != cameraStartGeneration) return@addListener
+            cameraStartPending = false
+            if (!requestedStart || cameraStarted) return@addListener
+
             try {
                 val provider = future.get()
                 val newPreview = Preview.Builder().build().also {
@@ -146,6 +178,7 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
                 overlayView.bringToFront()
                 emitCameraState("started")
             } catch (error: Throwable) {
+                cameraStartPending = false
                 emitError("E_CAMERA_START", error.message ?: "Unable to start the front camera")
             }
         }, ContextCompat.getMainExecutor(context))
@@ -157,6 +190,9 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
     }
 
     private fun stopCameraUseCases() {
+        // Invalidate any ProcessCameraProvider callback that has not run yet.
+        cameraStartGeneration++
+        cameraStartPending = false
         val useCases = listOfNotNull(preview, imageCapture, imageAnalysis).toTypedArray()
         if (useCases.isNotEmpty()) runCatching { cameraProvider?.unbind(*useCases) }
         preview = null
@@ -209,6 +245,10 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
             else -> Unit // The captured high-resolution image is checked again below.
         }
         captureInProgress = true
+        captureBurst(capture, CaptureBurstState())
+    }
+
+    private fun captureBurst(capture: ImageCapture, state: CaptureBurstState) {
         capture.takePicture(
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageCapturedCallback() {
@@ -221,40 +261,80 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
                         BitmapUtils.rotateDegrees(image.toBitmap(), image.imageInfo.rotationDegrees)
                     } catch (error: Throwable) {
                         captureInProgress = false
+                        cleanupFailedBurst(state)
                         emitError("E_CAPTURE", error.message ?: "Unable to read captured image")
                         image.close()
                         return
                     }
                     image.close()
-                    processCapture(bitmap)
+                    processCaptureSample(capture, bitmap, state)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
                     captureInProgress = false
+                    cleanupFailedBurst(state)
                     emitError("E_CAPTURE", exception.message ?: "Image capture failed")
                 }
             }
         )
     }
 
-    private fun processCapture(bitmap: Bitmap) {
+    private fun processCaptureSample(
+        capture: ImageCapture,
+        bitmap: Bitmap,
+        state: CaptureBurstState
+    ) {
         scope.launch {
             try {
-                // Re-check the exact captured image before generating an embedding.
-                val extraction = faceMatchEngine.extractLive(bitmap, antiSpoofThreshold)
-                val file = PrivateCaptureStore.create(context)
-                FileOutputStream(file).use { stream ->
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream)) {
-                        throw FaceMatchException("E_CAPTURE_FILE", "Unable to encode the captured image")
-                    }
+                // Re-check the exact first image for liveness. The remaining
+                // images are taken immediately in the same verified burst and
+                // contribute identity embeddings only.
+                val extraction = if (state.sampleCount == 0) {
+                    faceMatchEngine.extractLive(bitmap, antiSpoofThreshold)
+                } else {
+                    faceMatchEngine.extract(bitmap)
                 }
+                if (state.sampleCount == 0) {
+                    val file = PrivateCaptureStore.create(context)
+                    FileOutputStream(file).use { stream ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream)) {
+                            throw FaceMatchException(
+                                "E_CAPTURE_FILE",
+                                "Unable to encode the captured image"
+                            )
+                        }
+                    }
+                    state.captureFile = file
+                    state.width = bitmap.width
+                    state.height = bitmap.height
+                    state.faceCount = extraction.faceCount
+                    state.embeddingSum = extraction.embedding.copyOf()
+                } else {
+                    val sum = requireNotNull(state.embeddingSum)
+                    extraction.embedding.forEachIndexed { index, value -> sum[index] += value }
+                }
+                state.sampleCount++
+
+                if (state.sampleCount < IDENTITY_CAPTURE_BURST_SIZE) {
+                    withContext(Dispatchers.Main) {
+                        if (!cameraStarted || imageCapture !== capture) {
+                            throw FaceMatchException("E_CAMERA_NOT_READY", "Camera stopped during capture")
+                        }
+                        captureBurst(capture, state)
+                    }
+                    return@launch
+                }
+
+                val identityEmbedding = normalizeSum(requireNotNull(state.embeddingSum))
+                val file = state.captureFile
+                    ?: throw FaceMatchException("E_CAPTURE_FILE", "Capture file is unavailable")
                 val event = Arguments.createMap().apply {
                     putString("uri", Uri.fromFile(file).toString())
-                    putInt("width", bitmap.width)
-                    putInt("height", bitmap.height)
-                    putInt("faceCount", extraction.faceCount)
+                    putInt("width", state.width)
+                    putInt("height", state.height)
+                    putInt("faceCount", state.faceCount)
                     putArray("embedding", Arguments.createArray().also { array ->
-                        extraction.embedding.forEach { array.pushDouble(it.toDouble()) }
+                        identityEmbedding.forEach { array.pushDouble(it.toDouble()) }
                     })
                 }
                 withContext(Dispatchers.Main) {
@@ -263,6 +343,7 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
                     stopCameraUseCases()
                 }
             } catch (error: Throwable) {
+                cleanupFailedBurst(state)
                 withContext(Dispatchers.Main) {
                     captureInProgress = false
                     emitError((error as? FaceMatchException)?.errorCode ?: "E_CAPTURE_PROCESSING",
@@ -272,6 +353,23 @@ class FaceCameraView(private val reactContext: ThemedReactContext) :
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
+    }
+
+    private fun normalizeSum(sum: FloatArray): FloatArray {
+        val norm = sqrt(sum.fold(0.0) { total, value ->
+            total + value.toDouble() * value
+        }).toFloat()
+        if (!norm.isFinite() || norm < 1e-6f) {
+            throw FaceMatchException("E_EMBEDDING", "Could not aggregate face embeddings")
+        }
+        return FloatArray(sum.size) { sum[it] / norm }
+    }
+
+    private fun cleanupFailedBurst(state: CaptureBurstState) {
+        state.captureFile?.let { file ->
+            runCatching { if (file.isFile) file.delete() }
+        }
+        state.captureFile = null
     }
 
     private fun onFaceFrame(frame: FaceFrameResult) {
