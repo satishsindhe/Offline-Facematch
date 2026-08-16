@@ -43,4 +43,5 @@ dependencies {
     // Use versions that include 16 KB page-size compatible Android native libraries.
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    testImplementation("junit:junit:4.13.2")
 }

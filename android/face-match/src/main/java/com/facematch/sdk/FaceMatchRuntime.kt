@@ -32,7 +32,13 @@ class FaceMatchEngine(context: Context) {
 
     suspend fun extract(bitmap: Bitmap): FaceExtraction = inferenceMutex.withLock {
         val faces = significantFaces(detector.detectFaces(bitmap))
-        extractDetectedFace(bitmap, faces)
+        extractDetectedFace(bitmap, faces, isReference = false)
+    }
+
+    /** Enhanced template path for old, printed or scanned identity photos. */
+    suspend fun extractReference(bitmap: Bitmap): FaceExtraction = inferenceMutex.withLock {
+        val faces = significantFaces(detector.detectFaces(bitmap))
+        extractDetectedFace(bitmap, faces, isReference = true)
     }
 
     /** Apply the same face-selection policy to uploads and camera captures. */
@@ -70,10 +76,14 @@ class FaceMatchEngine(context: Context) {
                 passiveResult.errorMessage ?: "Passive anti-spoofing is unavailable"
             )
         }
-        extractDetectedFace(bitmap, faces)
+        extractDetectedFace(bitmap, faces, isReference = false)
     }
 
-    private fun extractDetectedFace(bitmap: Bitmap, faces: List<DetectedFace>): FaceExtraction {
+    private fun extractDetectedFace(
+        bitmap: Bitmap,
+        faces: List<DetectedFace>,
+        isReference: Boolean
+    ): FaceExtraction {
         if (faces.isEmpty()) {
             throw FaceMatchException("E_NO_FACE", "No face detected in the image")
         }
@@ -90,7 +100,11 @@ class FaceMatchEngine(context: Context) {
             if (cropped !== bitmap && !cropped.isRecycled) cropped.recycle()
         }
         return try {
-            val embedding = embedder.getEmbedding(aligned)
+            val embedding = if (isReference) {
+                embedder.getReferenceEmbedding(aligned)
+            } else {
+                embedder.getEmbedding(aligned)
+            }
                 ?: throw FaceMatchException("E_EMBEDDING", "Could not generate a face embedding")
             FaceExtraction(embedding, faces.size)
         } finally {
@@ -103,7 +117,7 @@ class FaceMatchEngine(context: Context) {
         selfie: Bitmap,
         antiSpoofThreshold: Float = AntiSpoofHelper.DEFAULT_THRESHOLD
     ): FaceMatcherHelper.MatchResult {
-        val referenceEmbedding = extract(reference).embedding
+        val referenceEmbedding = extractReference(reference).embedding
         val selfieEmbedding = extractLive(selfie, antiSpoofThreshold).embedding
         return FaceMatcherHelper.compare(referenceEmbedding, selfieEmbedding)
     }

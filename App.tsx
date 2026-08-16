@@ -63,7 +63,7 @@ function App(): React.JSX.Element {
     if (target === 'reference') {
       setBusy(true);
       try {
-        const extraction = await FaceMatch.generateEmbedding(uri);
+        const extraction = await FaceMatch.generateReferenceEmbedding(uri);
         if (extraction.faceCount !== 1) {
           throw new Error('Choose a reference photo containing one clear face.');
         }
@@ -171,7 +171,7 @@ function App(): React.JSX.Element {
     try {
       const currentReferenceEmbedding =
         referenceEmbedding ??
-        (await FaceMatch.generateEmbedding(referenceUri)).embedding;
+        (await FaceMatch.generateReferenceEmbedding(referenceUri)).embedding;
       if (!referenceEmbedding) {
         setReferenceEmbedding(currentReferenceEmbedding);
       }

@@ -11,6 +11,7 @@ jest.mock('../src/faceMatch', () => ({
     isModelReady: jest.fn().mockResolvedValue(true),
     pickImage: jest.fn().mockResolvedValue(null),
     generateEmbedding: jest.fn(),
+    generateReferenceEmbedding: jest.fn(),
     compareFaces: jest.fn(),
     compareEmbeddings: jest.fn(),
   },

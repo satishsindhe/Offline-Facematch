@@ -100,6 +100,15 @@ class FaceMatchModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun generateReferenceEmbedding(uri: String, promise: Promise) = withBitmap(uri, promise) { bitmap ->
+        val extraction = FaceMatchRuntime.get(reactContext).extractReference(bitmap)
+        Arguments.createMap().apply {
+            putInt("faceCount", extraction.faceCount)
+            putArray("embedding", extraction.embedding.toWritableArray())
+        }
+    }
+
+    @ReactMethod
     fun compareFaces(referenceUri: String, selfieUri: String, promise: Promise) {
         compareFacesInternal(
             referenceUri,

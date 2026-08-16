@@ -10,6 +10,7 @@ type NativeFaceMatchModule = {
   pickImage(): Promise<string | null>;
   detectFaces(uri: string): Promise<DetectionResult>;
   generateEmbedding(uri: string): Promise<EmbeddingResult>;
+  generateReferenceEmbedding(uri: string): Promise<EmbeddingResult>;
   compareFaces(referenceUri: string, selfieUri: string): Promise<MatchResult>;
   compareFacesWithThreshold(
     referenceUri: string,
@@ -39,6 +40,8 @@ export const FaceMatch = {
   pickImage: async () => nativeModule().pickImage(),
   detectFaces: async (uri: string) => nativeModule().detectFaces(uri),
   generateEmbedding: async (uri: string) => nativeModule().generateEmbedding(uri),
+  generateReferenceEmbedding: async (uri: string) =>
+    nativeModule().generateReferenceEmbedding(uri),
   compareFaces: async (
     referenceUri: string,
     selfieUri: string,

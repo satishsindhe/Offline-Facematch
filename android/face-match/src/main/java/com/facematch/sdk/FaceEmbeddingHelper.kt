@@ -42,8 +42,41 @@ class FaceEmbeddingHelper(context: Context) : Closeable {
      * illumination and landmark differences between reference and live images.
      */
     fun getEmbedding(face: Bitmap): FloatArray? {
-        val primary = runEmbedding(face) ?: return null
+        return getAugmentedEmbedding(face, includeDocumentNormalization = false)
+    }
 
+    /**
+     * Produces a reference template that is less sensitive to faded prints,
+     * scanner contrast and colour ageing in identity-document photographs.
+     * The ordinary and gently tone-normalised templates are fused on the unit
+     * hypersphere; neither template can independently force a match.
+     */
+    fun getReferenceEmbedding(face: Bitmap): FloatArray? {
+        return getAugmentedEmbedding(face, includeDocumentNormalization = true)
+    }
+
+    private fun getAugmentedEmbedding(
+        face: Bitmap,
+        includeDocumentNormalization: Boolean
+    ): FloatArray? {
+        val primary = runEmbedding(face) ?: return null
+        val embeddings = mutableListOf(primary)
+        flippedEmbedding(face)?.let(embeddings::add)
+
+        if (includeDocumentNormalization) {
+            val normalised = normalizeDocumentTone(face)
+            try {
+                runEmbedding(normalised)?.let(embeddings::add)
+                flippedEmbedding(normalised)?.let(embeddings::add)
+            } finally {
+                if (normalised !== face && !normalised.isRecycled) normalised.recycle()
+            }
+        }
+
+        return fuse(embeddings) ?: primary
+    }
+
+    private fun flippedEmbedding(face: Bitmap): FloatArray? {
         // Horizontal-flip test-time augmentation is standard for ArcFace.
         val matrix = Matrix().apply { preScale(-1f, 1f) }
         val mirrored = Bitmap.createBitmap(
@@ -55,15 +88,80 @@ class FaceEmbeddingHelper(context: Context) : Closeable {
             matrix,
             true
         )
-        val flipped = try {
+        return try {
             runEmbedding(mirrored)
         } finally {
             if (mirrored !== face && !mirrored.isRecycled) mirrored.recycle()
-        } ?: return primary
+        }
+    }
 
-        return l2Normalize(FloatArray(primary.size) { index ->
-            primary[index] + flipped[index]
-        }) ?: primary
+    private fun fuse(embeddings: List<FloatArray>): FloatArray? {
+        if (embeddings.isEmpty()) return null
+        val sum = FloatArray(embeddings.first().size)
+        embeddings.forEach { embedding ->
+            if (embedding.size != sum.size) return null
+            embedding.forEachIndexed { index, value -> sum[index] += value }
+        }
+        return l2Normalize(sum)
+    }
+
+    /**
+     * Applies a restrained luminance percentile stretch. Blending only 35% of
+     * the correction preserves identity texture while reducing the domain gap
+     * between an old printed/scanned document and a current camera image.
+     */
+    private fun normalizeDocumentTone(source: Bitmap): Bitmap {
+        val width = source.width
+        val height = source.height
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+
+        val histogram = IntArray(256)
+        pixels.forEach { pixel ->
+            val red = (pixel shr 16) and 0xFF
+            val green = (pixel shr 8) and 0xFF
+            val blue = pixel and 0xFF
+            histogram[(77 * red + 150 * green + 29 * blue) shr 8]++
+        }
+
+        val lowTarget = (pixels.size * 0.02f).toInt()
+        val highTarget = (pixels.size * 0.98f).toInt()
+        var cumulative = 0
+        var low = 0
+        var high = 255
+        for (level in histogram.indices) {
+            cumulative += histogram[level]
+            if (cumulative >= lowTarget) {
+                low = level
+                break
+            }
+        }
+        cumulative = 0
+        for (level in histogram.indices) {
+            cumulative += histogram[level]
+            if (cumulative >= highTarget) {
+                high = level
+                break
+            }
+        }
+        if (high - low < 32) return source
+
+        val range = (high - low).toFloat()
+        pixels.indices.forEach { index ->
+            val pixel = pixels[index]
+            val alpha = (pixel ushr 24) and 0xFF
+            val red = (pixel shr 16) and 0xFF
+            val green = (pixel shr 8) and 0xFF
+            val blue = pixel and 0xFF
+            val luminance = (77 * red + 150 * green + 29 * blue) shr 8
+            val stretched = ((luminance - low) * 255f / range).coerceIn(0f, 255f)
+            val delta = ((stretched - luminance) * 0.35f).toInt()
+            pixels[index] = (alpha shl 24) or
+                ((red + delta).coerceIn(0, 255) shl 16) or
+                ((green + delta).coerceIn(0, 255) shl 8) or
+                (blue + delta).coerceIn(0, 255)
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     private fun runEmbedding(face: Bitmap): FloatArray? = try {
